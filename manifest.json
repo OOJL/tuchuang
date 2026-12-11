@@ -1,0 +1,13 @@
+{
+  "display_name": "ST CG Manager | 插图库管理器",
+  "loading_order": 50,
+  "requires": [],
+  "optional": [],
+  "dependencies": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "ST CG Manager contributors",
+  "version": "0.1.0",
+  "auto_update": false,
+  "generate_interceptor": "stCgManagerPreparePromptV1"
+}
