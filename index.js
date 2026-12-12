@@ -40,7 +40,7 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <hr><b>Catbox 上传（需安装可选服务端插件）</b><p>选择当前分类后批量上传 PNG。默认匿名，每张最大 20 MiB；只上传你主动选择的文件。</p><input id="cg-files" type="file" accept="image/png,.png" multiple><button type="button" class="menu_button" id="cg-upload">上传并归类</button>
 <hr><b>备份与迁移</b><div class="stcg-row"><button type="button" class="menu_button" id="cg-export">导出当前图库</button><button type="button" class="menu_button" id="cg-export-all">导出全部图库</button></div>
 <input id="cg-backup" type="file" accept=".json,application/json"><div class="stcg-row"><button type="button" class="menu_button" id="cg-import-backup">合并至当前角色</button><button type="button" class="menu_button" id="cg-import-all">恢复全部角色</button></div>
-<button type="button" class="menu_button" id="cg-copy-prompt">复制分类指令</button>
+<button type="button" class="menu_button" id="cg-copy-prompt">复制分类指令</button><button type="button" class="menu_button" id="cg-repair-chat">处理当前聊天未解析 CG</button>
 </fieldset><div id="cg-status" role="status" aria-live="polite"></div>
 <p class="stcg-help">保留原有 Catbox 显示正则；建议将匹配改为 /&lt;CG\\s+[^&gt;\\r\\n]*?([a-zA-Z0-9]{6})\\s*&gt;/g。旧世界书图库迁移成功后，停用旧插图 ID 列表。</p>
 </div></details>`;target.append(panel);
@@ -59,15 +59,49 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
     bind('import-all','click',async()=>{const f=$('backup').files[0];if(!f)throw new Error('请选择 JSON');const data=JSON.parse(await f.text());if(data.version!==VERSION||!data.profiles||typeof data.profiles!=='object')throw new Error('不是完整图库备份');const validated=[];for(const [key,p] of Object.entries(data.profiles)){if(!key.startsWith('avatar:'))continue;validated.push([key,{name:String(p.name??key),...cleanProfile(p)}]);}if(!confirm(`合并 ${validated.length} 个角色的图库？现有图片保留。`))return;const all=settings().profiles;for(const [key,p] of validated){const old=Object.hasOwn(all,key)?all[key]:null;all[key]={name:p.name,categories:mergeCategories(old?.categories??[],p.categories)};}save();refreshUI();status('所有图库已合并');});
     bind('copy-prompt','click',async()=>{const p=ensure();await navigator.clipboard.writeText(promptFor(p.categories));status('分类指令已复制');});
     bind('upload','click',uploadFiles);
+    bind('repair-chat','click',repairChat);
     refreshUI();
 }
 async function uploadFiles(){if(uploading)return;const c=currentCat(),ch=selected(),files=[...$('files').files];if(!c||!ch||!files.length)throw new Error('请选择分类和 PNG 文件');if(!confirm(`将 ${files.length} 张图片上传至公开 Catbox 链接，并归入「${c.name}」？`))return;uploading=true;$('upload').disabled=true;const category=c.name,key=ch.key;const errors=[];let success=0;
     try{for(const file of files){if(!/\.png$/i.test(file.name)||file.size>20*1024*1024){errors.push(`${file.name}: 非PNG或超过20MiB`);continue;}try{status(`上传 ${success+errors.length+1}/${files.length}：${file.name}`);const headers={...ctx().getRequestHeaders(),'Content-Type':'application/octet-stream','X-CG-Filename':encodeURIComponent(file.name)};const r=await fetch('/api/plugins/st-cg-upload/upload',{method:'POST',headers,body:file,credentials:'same-origin'});if(!r.ok)throw new Error(r.status===404?'未安装服务端插件':`HTTP ${r.status} ${(await r.text()).slice(0,100)}`);const data=await r.json();const id=parseId(data.url);if(!id)throw new Error('上传返回了无效URL');const p=settings().profiles[key];if(!p)throw new Error('目标角色图库已移除；已上传：'+data.url);p.categories=mergeCategories(p.categories,[{name:category,ids:[id],aliases:[]}]);save();success++;}catch(e){errors.push(`${file.name}: ${e.message}`);if(String(e.message).includes('未安装服务端插件'))break;}}}finally{uploading=false;$('upload').disabled=false;refreshUI();status(`成功 ${success}/${files.length}，错误 ${errors.length}\n${errors.join('\n')}`);}
 }
-async function onReceived(index){const s=settings(),p=profile(),c=ctx();if(!s.enabled||!p||!Number.isInteger(Number(index)))return;const i=Number(index),m=c.chat[i];if(!m||m.is_user||m.is_system||typeof m.mes!=='string')return;const recent=historyIds(c.chat.slice(0,i),s.recent);const result=resolveCG(m.mes,p.categories,{recent});if(result.text===m.mes)return;m.mes=result.text;if(Array.isArray(m.swipes)&&Number.isInteger(m.swipe_id))m.swipes[m.swipe_id]=m.mes;if(m.extra)delete m.extra.token_count;
-    try{c.updateMessageBlock(i,m);}catch(e){console.debug('[ST CG Manager] render deferred',e);} // ST saves new replies after this event.
+// Resolve only unresolved CG tags; old tags with IDs remain unchanged.
+function resolveMessage(index,{render=true}={}){
+    const s=settings(),p=profile(),c=ctx();
+    if(!s.enabled||!p||index===null||index===undefined||index===''||!Number.isInteger(Number(index)))return 0;
+    const i=Number(index),m=c.chat[i];
+    if(!m||m.is_user||m.is_system||typeof m.mes!=='string')return 0;
+    const recent=historyIds(c.chat.slice(0,i),s.recent);
+    const result=resolveCG(m.mes,p.categories,{recent});
+    if(result.text===m.mes)return 0;
+    m.mes=result.text;
+    if(Array.isArray(m.swipes)&&Number.isInteger(m.swipe_id))m.swipes[m.swipe_id]=m.mes;
+    if(m.extra)delete m.extra.token_count;
+    if(render){try{c.updateMessageBlock(i,m);}catch(e){console.debug('[ST CG Manager] render deferred',e);}}
+    return result.chosen.length;
 }
+async function onReceived(index,type){
+    const count=resolveMessage(index);
+    // ST saves normal replies after this event, but an opened first message may
+    // already have been saved before MESSAGE_RECEIVED.
+    if(count&&type==='first_message')await ctx().saveChat();
+}
+function onEdited(index){
+    // In ST 1.18.0 MESSAGE_EDITED fires before the editor re-renders and saves.
+    // Do not replace its DOM while the editor is still open.
+    resolveMessage(index,{render:false});
+}
+async function repairChat(){
+    if(!settings().enabled||!profile())throw new Error('请先启用插件并选择已有图库的角色');
+    const c=ctx();
+    if(!confirm('将当前聊天中的未解析 CG 分类标签转换为具体图片 ID？已有图片 ID 不会修改。'))return;
+    let count=0;
+    for(let i=0;i<c.chat.length;i++)count+=resolveMessage(i);
+    if(count)await c.saveChat();
+    status(count?'已处理 '+count+' 个 CG 标签':'未发现可匹配的未解析 CG 标签');
+}
+
 globalThis.stCgManagerPreparePromptV1=async function(chat,contextSize,abort,type){const s=settings();refreshPrompt(type);if(!s.enabled||!s.strip||!profile())return;for(let i=0;i<chat.length;i++){const m=chat[i];if(!m||m.is_user||m.is_system||typeof m.mes!=='string')continue;const text=stripCG(m.mes);if(text!==m.mes)chat[i]={...m,mes:text};}};
-function init(){if(initialized)return;initialized=true;const c=ctx(),e=c.eventTypes??c.event_types;createPanel();c.eventSource.on(e.CHAT_CHANGED,()=>{refreshUI();refreshPrompt();});c.eventSource.on(e.GENERATION_STARTED,(type)=>refreshPrompt(type));c.eventSource.on(e.MESSAGE_RECEIVED,onReceived);refreshPrompt();console.log('[ST CG Manager] ready');}
+function init(){if(initialized)return;initialized=true;const c=ctx(),e=c.eventTypes??c.event_types;createPanel();c.eventSource.on(e.CHAT_CHANGED,()=>{refreshUI();refreshPrompt();});c.eventSource.on(e.GENERATION_STARTED,(type)=>refreshPrompt(type));c.eventSource.on(e.MESSAGE_RECEIVED,onReceived);if(e.MESSAGE_EDITED)c.eventSource.on(e.MESSAGE_EDITED,onEdited);refreshPrompt();console.log('[ST CG Manager] ready');}
 function boot(){const c=ctx();const e=c.eventTypes??c.event_types;if(e.APP_READY)c.eventSource.on(e.APP_READY,init);else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 if(globalThis.SillyTavern?.getContext)boot();else globalThis.addEventListener('load',boot,{once:true});
