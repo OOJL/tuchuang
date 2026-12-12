@@ -173,3 +173,11 @@ node --check server-plugin/index.mjs
 - https://docs.sillytavern.app/for-contributors/server-plugins/
 - https://github.com/SillyTavern/SillyTavern/blob/release/public/scripts/st-context.js
 - https://catbox.moe/tools.php
+
+## v0.4.3：同分类随机换图
+
+在插件设置中勾选“显示插图旁的随机换图按钮”（默认关闭）。支持 CG、图片、JG、GF。点击图片旁的“↻ 换图”只更新这张图片的已选 ID、消息显示文本和当前 Swipe 的元数据，并调用酒馆保存聊天；正文和其他图片不变。优先避开近期及同条消息的图片；当前 ID 始终排除。只有当前角色对应分类仍有其他候选时显示按钮。
+
+仅处理聊天正文 DOM 中可与元数据精确匹配的 Catbox `img`（包括在主页面渲染的朋友圈）；不覆盖 iframe、整个消息 HTML 或原有正则。无法可靠匹配的重复图片、独立 iframe 内图片以及 `picture`/`srcset` 图片暂不显示按钮。关闭设置即移除按钮，不会恢复已换过的图片。
+
+验证：65 项 Node 单元测试通过；Chromium 模拟酒馆界面测试验证开关、单张 PNG/JPG 换图、保存后的重新显示、当前 Swipe 同步、保存异常回滚及生成期间保护。实际 SillyTavern 和其他前端扩展组合仍需安装后验证。

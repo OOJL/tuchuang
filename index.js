@@ -7,7 +7,7 @@ let panel, initialized=false, uploading=false;
 const batchSelected=new Set(),batchUndo=new Map();
 let batchScope=null;
 const selected=()=>{const c=ctx(); if(c.groupId) return null; const ch=c.characters?.[c.characterId];return ch?.avatar&&ch.avatar!=='none'?{key:`avatar:${ch.avatar}`,name:ch.name||c.name2}:null;};
-function settings(){const s=ctx().extensionSettings; if(!s[KEY]||typeof s[KEY]!=='object')s[KEY]={};const v=s[KEY]; v.enabled??=true;v.inject??=true;v.strip??=true;v.recent??=20;v.profiles??={};return v;}
+function settings(){const s=ctx().extensionSettings; if(!s[KEY]||typeof s[KEY]!=='object')s[KEY]={};const v=s[KEY]; v.enabled??=true;v.inject??=true;v.strip??=true;v.recent??=20;v.reroll??=false;v.profiles??={};return v;}
 const cardJobs=new Map(),cardTimers=new Map(),cardErrors=new Map();
 function profile(create=false){
     const ch=selected();if(!ch)return null;const p=settings().profiles;
@@ -41,7 +41,7 @@ function scheduleCardSync(key){
     cardTimers.set(key,setTimeout(()=>{cardTimers.delete(key);syncCard(key).catch(e=>console.warn('[ST CG Manager] card sync failed',e));},700));
     refreshCardStatus();
 }
-function saveGallery(key=selected()?.key){save();if(key)scheduleCardSync(key);refreshCardStatus();}
+function saveGallery(key=selected()?.key){save();if(key)scheduleCardSync(key);refreshCardStatus();refreshRerollControls();}
 async function syncCard(key=selected()?.key){
     if(!key||!key.startsWith('avatar:'))throw new Error('请选择角色');
     if(cardTimers.has(key)){clearTimeout(cardTimers.get(key));cardTimers.delete(key);}
@@ -68,7 +68,7 @@ function $(id){return panel.querySelector(`#cg-${id}`);}
 function currentType(){return mediaType($('media-type')?.value)??'CG';}
 function currentCat(){const name=$('category')?.value;return profile()?.categories.find(c=>mediaType(c.type)===currentType()&&c.name===name);}
 function status(message){$('status').textContent=message;}
-function refreshUI(preferred){if(!panel)return;const s=settings(),ch=selected(),p=profile();const prev=preferred??$('category').value;$('enabled').checked=s.enabled;$('inject').checked=s.inject;$('strip').checked=s.strip;$('recent').value=s.recent;$('character').textContent=ch?ch.name:'请先打开单角色聊天（暂不支持群聊）';const categories=p?.categories??[];$('count').textContent=`${categories.length} 类 · ${categories.reduce((n,c)=>n+c.ids.length,0)} 张`;
+function refreshUI(preferred){if(!panel)return;const s=settings(),ch=selected(),p=profile();const prev=preferred??$('category').value;$('enabled').checked=s.enabled;$('inject').checked=s.inject;$('strip').checked=s.strip;$('reroll').checked=s.reroll;$('recent').value=s.recent;$('character').textContent=ch?ch.name:'请先打开单角色聊天（暂不支持群聊）';const categories=p?.categories??[];$('count').textContent=`${categories.length} 类 · ${categories.reduce((n,c)=>n+c.ids.length,0)} 张`;
     const shown=categories.filter(c=>mediaType(c.type)===currentType());const sel=$('category');sel.replaceChildren();for(const c of shown){const o=document.createElement('option');o.value=c.name;o.textContent=`${c.name} (${c.ids.length})`;sel.append(o);}if(shown.some(c=>c.name===prev))sel.value=prev;refreshCategory();$('actions').disabled=!ch;refreshCardStatus();refreshBatch();
 }
 function refreshCategory(){const c=currentCat();$('editname').value=c?.name??'';$('aliases').value=c?.aliases.join('、')??'';$('ids').value=c?.ids.join('\n')??'';$('preview').replaceChildren();$('show-preview').textContent='显示前 12 张缩略图';$('upload').disabled=uploading||mediaExt(currentType())!=='png';}
@@ -142,10 +142,12 @@ function undoBatch(){
     $('media-type').value=undo.source;saveGallery(ch.key);refreshUI();status('已撤销上一次批量操作');
 }
 function createPanel(){if(panel)return;const target=document.querySelector('#extensions_settings2')??document.querySelector('#extensions_settings');if(!target){console.error('[ST CG Manager] settings container not found');return;}panel=document.createElement('div');panel.className='stcg-panel inline-drawer';panel.innerHTML=`
-<details><summary><b>ST CG Manager · 插图库管理器 v0.4.2</b></summary>
+<details><summary><b>ST CG Manager · 插图库管理器 v0.4.3</b></summary>
 <div class="stcg-body">
 <div class="stcg-head"><strong id="cg-character"></strong><span id="cg-count"></span></div>
 <div class="stcg-row"><label><input type="checkbox" id="cg-enabled">启用</label><label><input type="checkbox" id="cg-inject">自动注入分类</label><label><input type="checkbox" id="cg-strip">隐藏历史媒体标签</label></div>
+<label><input type="checkbox" id="cg-reroll">显示插图旁的随机换图按钮</label>
+<p class="stcg-help">开启后可对已有图片进行同分类换图（保留正文、其他插图和原有点击放大功能）。只有存在其他候选图片时才显示按钮。</p>
 <label>最近排重数量 <input type="number" id="cg-recent" min="0" max="200" step="1"></label>
 <fieldset id="cg-actions"><legend>当前角色图库</legend>
 <div class="stcg-card-share"><b>角色卡共享图库</b><div id="cg-card-status" role="status" aria-live="polite"></div><label><input type="checkbox" id="cg-card-auto">修改图库后自动同步至角色卡</label><button type="button" class="menu_button" id="cg-embed-card">写入 / 同步图库至角色卡（分享）</button><p>同步成功后正常导出 PNG 或 JSON。其他安装新版插件的玩家打开角色即可自动读取图库，无需整理世界书。索引会随角色卡分享。</p></div><hr>
@@ -181,7 +183,7 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 </fieldset><div id="cg-status" role="status" aria-live="polite"></div>
 <p class="stcg-help">保留 CG、图片、JG、GF 四套 Catbox 显示正则。旧世界书图库迁移成功后，停用对应的旧 ID 列表。</p>
 </div></details>`;target.append(panel);
-    for(const k of ['enabled','inject','strip'])bind(k,'change',()=>{settings()[k]=$(k).checked;save();});
+    for(const k of ['enabled','inject','strip','reroll'])bind(k,'change',()=>{settings()[k]=$(k).checked;save();refreshRerollControls();});
     bind('embed-card','click',embedCurrentCard);
     bind('card-auto','change',()=>{const p=ensure(),key=selected().key;p.cardAuto=$('card-auto').checked;ctx().saveSettingsDebounced();if(p.cardAuto)scheduleCardSync(key);else if(cardTimers.has(key)){clearTimeout(cardTimers.get(key));cardTimers.delete(key);}refreshCardStatus();});
     bind('recent','change',()=>{settings().recent=Math.max(0,Math.min(200,Math.floor(Number($('recent').value)||0)));save();refreshUI();});
@@ -325,6 +327,156 @@ export function applyCGMetadata(message,categories,{recent=[],rng=Math.random}={
     syncActiveSwipe(message);
     return {changed:true,count:out.migrated+out.selected,conflict:false};
 }
+
+// Return exact, validated selections and their offsets in display_text. Compare
+// body and display structure without choosing any additional images.
+export function managedImageSlots(message){
+    if(!message||message.is_user||message.is_system||typeof message.mes!=='string'||!ownsDisplay(message.extra))return [];
+    const images=metaImages(message),rawMeta=message.extra[META_KEY];
+    if(!images.length||images.length!==rawMeta.images?.length)return [];
+    const body=message.mes,display=message.extra.display_text;
+    const a=[...body.matchAll(TAG_RE)],b=[...display.matchAll(TAG_RE)];
+    if(a.length!==b.length)return [];
+    let ai=0,bi=0,slot=0;const out=[];
+    for(let i=0;i<a.length;i++){
+        const x=a[i],y=b[i];
+        if(body.slice(ai,x.index)!==display.slice(bi,y.index))return [];
+        const entry=images[slot],type=mediaType(x[1]);
+        if(entry&&type===mediaType(entry.type)&&normalize(x[2])===entry.category&&y[0]===`<${type} ${entry.category} ${entry.id}>`){
+            out.push({slot,entry,url:mediaUrl(type,entry.id),start:y.index,end:y.index+y[0].length});slot++;
+        }else if(x[0]!==y[0])return [];
+        ai=x.index+x[0].length;bi=y.index+y[0].length;
+    }
+    if(slot!==images.length||body.slice(ai)!==display.slice(bi))return [];
+    return out;
+}
+function alternativePool(entry,categories){
+    const type=mediaType(entry.type),category=matchCategory(categories,entry.category,type);
+    return [...new Set((category?.ids??[]).map(id=>parseId(id,type)).filter(id=>id&&id!==entry.id))];
+}
+// Prefer avoiding recent images AND other selections in the same message, but
+// always exclude the current image even if the preferred pool is exhausted.
+export function planImageReroll(message,categories,slot,expectedUrl,{recent=[],rng=Math.random}={}){
+    const slots=managedImageSlots(message),target=slots[slot];
+    if(!Number.isInteger(slot)||!target||target.url!==expectedUrl)return null;
+    const {entry,start,end}=target,type=mediaType(entry.type),alternatives=alternativePool(entry,categories);
+    if(!alternatives.length)return null;
+    const used=new Set(slots.filter(x=>x.slot!==slot).map(x=>x.url));
+    const history=new Set(recent);
+    const unused=alternatives.filter(id=>!used.has(mediaUrl(type,id)));
+    const preferred=unused.filter(id=>!history.has(mediaIdKey(type,id)));
+    const pool=preferred.length?preferred:unused.length?unused:alternatives.filter(id=>!history.has(mediaIdKey(type,id)));
+    const finalPool=pool.length?pool:alternatives;
+    const id=finalPool[Math.min(finalPool.length-1,Math.max(0,Math.floor(rng()*finalPool.length)))];
+    if(!id)return null;
+    const images=slots.map(x=>x.slot===slot?typedCategory(type,{category:entry.category,id}):x.entry);
+    const oldDisplay=message.extra.display_text;
+    const display=oldDisplay.slice(0,start)+`<${type} ${entry.category} ${id}>`+oldDisplay.slice(end);
+    return {slot,oldUrl:target.url,newUrl:mediaUrl(type,id),display,meta:{version:2,swipe:activeSwipe(message),images,displayHash:fingerprint(display)}};
+}
+// Match visible images to message metadata by exact URL. When duplicates are
+// present, only allow ordinal matching if counts and visible order agree and
+// the duplicated URL belongs to the same category/type. Never guess a partial
+// match or a mapping for reordered duplicate URLs from a custom frontend.
+export function matchRenderedImageSlots(slots,urls){
+    const saved=new Map(),visible=new Map(),result=new Map();
+    for(const slot of slots){if(!slot.url)continue;const group=saved.get(slot.url)??[];group.push(slot);saved.set(slot.url,group);}
+    for(let i=0;i<urls.length;i++){const url=urls[i];if(!saved.has(url))continue;const group=visible.get(url)??[];group.push(i);visible.set(url,group);}
+    const shown=urls.filter(u=>saved.has(u));
+    const ordered=shown.length===slots.length&&shown.every((u,i)=>u===slots[i].url);
+    for(const [url,group] of saved){
+        const indices=visible.get(url)??[];
+        if(indices.length!==group.length)continue;
+        if(group.length>1&&(!ordered||group.some(x=>mediaType(x.entry.type)!==mediaType(group[0].entry.type)||x.entry.category!==group[0].entry.category)))continue;
+        for(let i=0;i<indices.length;i++)result.set(indices[i],group[i]);
+    }
+    return result;
+}
+// Only the exact native rendered IMG is changed. No messageFormatting,
+// updateMessageBlock, chat reload or iframe access is used by this feature.
+const rerollButtons=new WeakMap(),rerollBusy=new WeakSet(),rerollPending=new Set();
+let rerollObserver=null,rerollRoot=null,rerollFrame=0,rerollGenerating=false;
+function canReroll(){const s=settings();return s.enabled&&s.reroll&&!rerollGenerating;}
+function imgUrl(img){
+    if(img.closest('picture')||img.getAttribute('srcset'))return null;
+    const src=img.getAttribute('src');
+    return /^https:\/\/files\.catbox\.moe\/[a-zA-Z0-9]{6}\.(?:png|jpg|gif)$/.test(src??'')?src:null;
+}
+function imageBindings(mes,message){
+    const text=mes.querySelector('.mes_text');if(!text||text.querySelector('.edit_textarea,#curEditTextarea'))return [];
+    const images=[...text.querySelectorAll('img')],slots=managedImageSlots(message);
+    return [...matchRenderedImageSlots(slots,images.map(imgUrl))].map(([i,slot])=>({img:images[i],slot}));
+}
+function rerollMessage(mes){
+    if(!mes?.isConnected||!rerollRoot?.contains(mes))return;
+    const c=ctx(),i=Number(mes.getAttribute('mesid')),m=c.chat[i],p=profile(),ch=selected();
+    const existing=[...mes.querySelectorAll('.stcg-reroll-button')];
+    const keep=new Set();
+    if(canReroll()&&p&&ch&&m&&Number.isInteger(i)&&i>=0){
+        for(const {img,slot} of imageBindings(mes,m)){
+            if(!alternativePool(slot.entry,p.categories).length)continue;
+            const anchor=img.closest('a');if(anchor&&anchor.querySelectorAll('img').length!==1)continue;
+            const after=anchor??img;
+            let btn=after.nextElementSibling;
+            if(!btn?.classList.contains('stcg-reroll-button')||rerollButtons.get(btn)?.img!==img){
+                btn=document.createElement('button');btn.type='button';btn.className='stcg-reroll-button';btn.textContent='↻ 换图';
+                btn.addEventListener('click',handleRerollClick);after.insertAdjacentElement('afterend',btn);
+            }
+            btn.title='在同一图库分类中随机换一张';btn.setAttribute('aria-label','随机换图：'+slot.entry.category);
+            btn.disabled=rerollBusy.has(m);rerollButtons.set(btn,{img,slot:slot.slot,url:slot.url,message:m,key:ch.key});keep.add(btn);
+        }
+    }
+    for(const btn of existing)if(!keep.has(btn))btn.remove();
+}
+function queueReroll(mes){
+    if(mes)rerollPending.add(mes);
+    if(rerollPending.size&&!rerollFrame)rerollFrame=requestAnimationFrame(()=>{
+        rerollFrame=0;const batch=[...rerollPending];rerollPending.clear();for(const el of batch)rerollMessage(el);
+    });
+}
+function refreshRerollControls(){
+    if(typeof document==='undefined')return;
+    const root=document.querySelector('#chat'),enabled=settings().enabled&&settings().reroll;
+    if(!enabled||!root){rerollObserver?.disconnect();rerollRoot=null;rerollPending.clear();if(rerollFrame){cancelAnimationFrame(rerollFrame);rerollFrame=0;}document.querySelectorAll('#chat .stcg-reroll-button').forEach(b=>b.remove());return;}
+    if(root!==rerollRoot){
+        rerollObserver?.disconnect();rerollRoot=root;
+        rerollObserver=new MutationObserver(records=>{
+            for(const rec of records){
+                const node=rec.target.nodeType===1?rec.target:rec.target.parentElement;
+                if(node?.closest('.stcg-reroll-button'))continue;
+                const mes=node?.closest('.mes[mesid]');if(mes)queueReroll(mes);
+                for(const added of rec.addedNodes){if(added.nodeType!==1||added.classList.contains('stcg-reroll-button'))continue;if(added.matches('.mes[mesid]'))queueReroll(added);for(const child of added.querySelectorAll('.mes[mesid]'))queueReroll(child);}
+            }
+        });
+        rerollObserver.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['src','srcset']});
+    }
+    for(const mes of root.querySelectorAll('.mes[mesid]'))queueReroll(mes);
+}
+async function handleRerollClick(event){
+    event.preventDefault();event.stopPropagation();
+    const btn=event.currentTarget,record=rerollButtons.get(btn),mes=btn.closest('.mes[mesid]');
+    if(!record||!mes||!canReroll())return;
+    const c=ctx(),i=Number(mes.getAttribute('mesid')),m=c.chat[i],ch=selected(),p=profile();
+    if(!m||m!==record.message||ch?.key!==record.key||!p||rerollBusy.has(m)||editorIsOpen(i)||typeof c.saveChat!=='function')return;
+    const binding=imageBindings(mes,m).find(x=>x.img===record.img&&x.slot.slot===record.slot&&x.slot.url===record.url);
+    if(!binding){queueReroll(mes);return;}
+    const plan=planImageReroll(m,p.categories,record.slot,record.url,{recent:recentCGIds(c.chat.slice(0,i),settings().recent,p.categories)});
+    if(!plan){queueReroll(mes);return;}
+    const oldMeta=m.extra[META_KEY],oldDisplay=m.extra.display_text,swipe=activeSwipe(m);
+    rerollBusy.add(m);btn.disabled=true;
+    m.extra[META_KEY]=plan.meta;m.extra.display_text=plan.display;syncActiveSwipe(m);
+    record.img.src=plan.newUrl;
+    try{await c.saveChat();}
+    catch(e){
+        // Roll back only this exact selection if no other operation replaced it.
+        if(activeSwipe(m)===swipe&&m.extra?.[META_KEY]===plan.meta&&m.extra.display_text===plan.display){
+            m.extra[META_KEY]=oldMeta;m.extra.display_text=oldDisplay;syncActiveSwipe(m);
+            if(record.img.isConnected&&imgUrl(record.img)===plan.newUrl)record.img.src=plan.oldUrl;
+        }
+        console.error('[ST CG Manager] reroll save failed',e);toast('换图保存失败，请重试','error');
+    }finally{rerollBusy.delete(m);queueReroll(mes);}
+}
+
 function messageNode(index){
     if(typeof document==='undefined'||!Number.isInteger(index)||index<0)return null;
     return document.querySelector(`#chat .mes[mesid="${index}"]`);
@@ -424,9 +576,13 @@ function init(){
     hydrateCurrentCard();createPanel();
     registerMediaRenderEvents(c,e);
     if(e.CHARACTER_EDITED)c.eventSource.on(e.CHARACTER_EDITED,()=>{hydrateCurrentCard();refreshUI();refreshPrompt();});
-    c.eventSource.on(e.GENERATION_STARTED,(type)=>refreshPrompt(type));
+    c.eventSource.on(e.GENERATION_STARTED,(type)=>{rerollGenerating=true;refreshPrompt(type);refreshRerollControls();});
+    for(const event of [e.GENERATION_ENDED,e.GENERATION_STOPPED])if(event)c.eventSource.on(event,()=>{rerollGenerating=false;refreshRerollControls();});
+    if(e.CHAT_CHANGED)c.eventSource.on(e.CHAT_CHANGED,()=>{rerollGenerating=false;refreshRerollControls();});
+    for(const event of [e.CHARACTER_MESSAGE_RENDERED,e.MESSAGE_UPDATED,e.MESSAGE_SWIPED,e.MORE_MESSAGES_LOADED])if(event)c.eventSource.on(event,()=>refreshRerollControls());
+    refreshRerollControls();
     refreshPrompt();restoreManaged({render:false}).catch(e=>console.error('[ST CG Manager] restore failed',e));
-    console.log('[ST CG Manager] v0.4.2 ready');
+    console.log('[ST CG Manager] v0.4.3 ready');
 }
 function boot(){const c=ctx();const e=c.eventTypes??c.event_types;if(e.APP_READY)c.eventSource.on(e.APP_READY,init);else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 if(globalThis.SillyTavern?.getContext)boot();else if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('load',boot,{once:true});
