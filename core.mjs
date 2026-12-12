@@ -1,28 +1,37 @@
 export const VERSION = 1;
 export const HOST = 'https://files.catbox.moe/';
 export const CG = /<CG\s+([^<>\r\n]+)>/gi;
+export const MEDIA_TYPES = Object.freeze(['CG','图片','JG','GF']);
+export const MEDIA_TAG = /<(CG|图片|JG|GF)[ \t]*([^<>\r\n]+)>/gi;
+export function mediaType(value) { return value == null ? 'CG' : MEDIA_TYPES.includes(String(value).toUpperCase()) ? String(value).toUpperCase() : null; }
+export function mediaExt(type='CG') { return ({CG:'png','图片':'png',JG:'jpg',GF:'gif'})[mediaType(type)] ?? null; }
+export function typedCategory(type, fields) { const t=mediaType(type); return t==='CG'?{...fields}:{...fields,type:t}; }
+export function mediaKey(type,name) { return `${mediaType(type)}:${name}`; }
+export function mediaIdKey(type,id) { return mediaType(type)==='CG'?id:mediaKey(type,id); }
+export function mediaUrl(type,id) { const ext=mediaExt(type); return ext && /^[a-zA-Z0-9]{6}$/.test(String(id)) ? HOST+id+'.'+ext : null; }
 const ID = /^[a-zA-Z0-9]{6}$/;
 export function normalize(s) { return String(s ?? '').normalize('NFKC').trim().replace(/\s+/g, ' '); }
 export function validCategory(s) {
     s = normalize(s);
     return s.length > 0 && s.length <= 100 && !/[<>\r\n{}\x00-\x1f\x7f]/.test(s);
 }
-export function parseId(value) {
+export function parseId(value,type='CG') {
+    const ext=mediaExt(type); if(!ext)return null;
     const s = String(value ?? '').trim();
     if (/^https?:\/\//i.test(s)) {
         try {
             const u = new URL(s);
             if (u.protocol !== 'https:' || u.hostname !== 'files.catbox.moe' || u.port || u.username || u.password || u.search || u.hash) return null;
-            return u.pathname.match(/^\/([a-zA-Z0-9]{6})\.png$/i)?.[1] ?? null;
+            return u.pathname.match(new RegExp('^/([a-zA-Z0-9]{6})\\.'+ext+'$','i'))?.[1] ?? null;
         } catch { return null; }
     }
     if (ID.test(s)) return s;
-    return s.match(/^([a-zA-Z0-9]{6})\.png$/i)?.[1] ?? null;
+    return s.match(new RegExp('^([a-zA-Z0-9]{6})\\.'+ext+'$','i'))?.[1] ?? null;
 }
-function legacyId(token) {
+function legacyId(token,type) {
     const s = token.trim();
     if (!s) return null;
-    const direct = parseId(s);
+    const direct = parseId(s,type);
     if (direct) return {id:direct, alias:''};
     const m = s.match(/^(.+?)([a-zA-Z0-9]{6})$/u);
     if (!m || !validCategory(m[1]) || /[\/:\\.]/.test(m[1])) return null;
@@ -31,20 +40,22 @@ function legacyId(token) {
 export function mergeCategories(left, right) {
     const map = new Map();
     for (const c of [...left,...right]) {
-        const name = normalize(c.name);
-        if (!validCategory(name)) continue;
-        const item = map.get(name) ?? {name,ids:[],aliases:[]};
-        item.ids = [...new Set([...item.ids,...(Array.isArray(c.ids)?c.ids.map(parseId).filter(Boolean):[])])];
+        const name = normalize(c?.name),type=mediaType(c?.type);
+        if (!validCategory(name)||!type) continue;
+        const key=mediaKey(type,name);
+        const item = map.get(key) ?? typedCategory(type,{name,ids:[],aliases:[]});
+        item.ids = [...new Set([...item.ids,...(Array.isArray(c.ids)?c.ids.map(x=>parseId(x,type)).filter(Boolean):[])])];
         item.aliases = [...new Set([...item.aliases,...(Array.isArray(c.aliases)?c.aliases.map(normalize).filter(x=>validCategory(x)&&x!==name):[])])];
-        map.set(name,item);
+        map.set(key,item);
     }
     return [...map.values()];
 }
-export function parseLegacy(text) {
+export function parseLegacy(text,type='CG') {
+    type=mediaType(type); if(!type)throw new Error('Unknown media type');
     const categories = [], warnings = [];
     for (const [i,raw] of String(text).split(/\r?\n/).entries()) {
         const line = raw.trim();
-        if (!line) continue;
+        if (!line || /^\[[^\]\r\n]+\]$/.test(line)) continue;
         const at = line.search(/[:：]/);
         if (at < 1) { warnings.push(`第 ${i+1} 行：缺少分类冒号`); continue; }
         const name = normalize(line.slice(0,at));
@@ -52,11 +63,11 @@ export function parseLegacy(text) {
         const body = line.slice(at+1);
         const macros = [...body.matchAll(/\{\{\s*(?:random|pick|roll)\s*::([\s\S]*?)\}\}/gi)];
         const tokens = macros.length ? macros.flatMap(m=>m[1].split('::')) : body.split(/[\s,，、;；]+/);
-        const item={name,ids:[],aliases:[]};
+        const item=typedCategory(type,{name,ids:[],aliases:[]});
         for (const token of tokens) {
             if (!token.trim()) continue;
-            const entry=legacyId(token);
-            if (!entry) { warnings.push(`第 ${i+1} 行：跳过无法识别的 PNG ID：${token.trim().slice(0,100)}`); continue; }
+            const entry=legacyId(token,type);
+            if (!entry) { warnings.push(`第 ${i+1} 行：跳过无法识别的媒体 ID：${token.trim().slice(0,100)}`); continue; }
             item.ids.push(entry.id);
             if (entry.alias && entry.alias!==name) item.aliases.push(entry.alias);
         }
@@ -65,14 +76,17 @@ export function parseLegacy(text) {
     }
     return {categories:mergeCategories([],categories),warnings};
 }
-export function parseLinks(text) {
+export function parseLinks(text,type='CG') {
     const ids=[],invalid=[];
     for (const t of String(text).split(/[\s,，、;；]+/).filter(Boolean)) {
-        const id=parseId(t); if (id) ids.push(id); else invalid.push(t);
+        const id=parseId(t,type); if (id) ids.push(id); else invalid.push(t);
     }
     return {ids:[...new Set(ids)],invalid};
 }
-export function matchCategory(categories, raw) {
+export function matchCategory(categories, raw,type='CG') {
+    type=mediaType(type);
+    if(!type)return null;
+    categories=categories.filter(c=>mediaType(c.type)===type);
     const q=normalize(raw);
     const exact=categories.find(c=>c.name===q);
     if(exact) return exact;
@@ -80,9 +94,13 @@ export function matchCategory(categories, raw) {
     return alias.length===1?alias[0]:null;
 }
 export function promptFor(categories) {
-    const names=categories.filter(c=>c.ids.length).map(c=>c.name);
-    if(!names.length) return '';
-    return '插图规则：在剧情合适的位置输出 <CG 分类名称>。仅使用下列分类名称，不添加图片ID、URL或其他字符；同一段落按需插图。\n可用分类：'+names.join('、');
+    const lines=[];
+    for(const type of MEDIA_TYPES){
+        const names=categories.filter(c=>mediaType(c.type)===type && c.ids.length).map(c=>c.name);
+        if(names.length)lines.push(type+' 可用分类：'+names.join('、'));
+    }
+    if(!lines.length)return '';
+    return '媒体规则：仅使用下列对应类型的分类名称，不输出图片ID、URL或文件名。格式为 <CG 分类名称>（剧情）、<图片 分类名称>（朋友圈照片）、<JG 分类名称>（静态表情包）、<GF 分类名称>（动态表情包）。JG、GF及朋友圈照片用于相应的网络交流场景。'+ '\n'+lines.join('\n');
 }
 export function historyIds(messages, limit=20) {
     const ids=[];
@@ -120,7 +138,7 @@ export function resolveCG(text,categories,{recent=[],rng=Math.random}={}) {
     });
     return {text:result,chosen,unknown};
 }
-export function stripCG(text){return String(text).replace(CG,'');}
+export function stripCG(text){return String(text).replace(MEDIA_TAG,'');}
 export function cleanProfile(value) {
     if(!value || !Array.isArray(value.categories)) throw new Error('无效的图库：缺少 categories 数组');
     return {categories:mergeCategories([],value.categories.filter(c=>c&&typeof c==='object'))};

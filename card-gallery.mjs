@@ -1,13 +1,14 @@
-import { cleanProfile, mergeCategories } from './core.mjs';
+import { cleanProfile, mergeCategories, mediaType } from './core.mjs';
 
 export const CARD_KEY = 'st_cg_manager_gallery';
-export const CARD_VERSION = 1;
+export const CARD_VERSION = 2;
 
 export function packGallery(profile) {
-    return { version: CARD_VERSION, categories: cleanProfile(profile).categories };
+    const categories=cleanProfile(profile).categories;
+    return { version: categories.some(c=>mediaType(c.type)!=='CG')?CARD_VERSION:1, categories };
 }
 export function unpackGallery(value) {
-    if (!value || value.version !== CARD_VERSION || !Array.isArray(value.categories)) return null;
+    if (!value || ![1,CARD_VERSION].includes(value.version) || !Array.isArray(value.categories)) return null;
     return packGallery(value);
 }
 export function readGallery(character) {
