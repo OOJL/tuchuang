@@ -1,9 +1,11 @@
-import {VERSION, HOST, normalize, validCategory, mergeCategories, parseLegacy, parseLinks, promptFor, matchCategory, stripCG, cleanProfile, parseId, MEDIA_TYPES, MEDIA_TAG, mediaType, mediaExt, mediaKey, mediaIdKey, mediaUrl, typedCategory} from './core.mjs';
+import {VERSION, HOST, normalize, validCategory, mergeCategories, parseLegacy, parseLinks, promptFor, matchCategory, stripCG, cleanProfile, parseId, MEDIA_TYPES, MEDIA_TAG, mediaType, mediaExt, mediaKey, mediaIdKey, mediaUrl, typedCategory, planCategoryBatch} from './core.mjs';
 import { readGallery, gallerySignature, hydrateGallery, persistGallery } from './card-gallery.mjs';
 const KEY='st_cg_manager_v1';
 const ctx=()=>globalThis.SillyTavern.getContext();
 const toast=(msg,type='info')=>globalThis.toastr?.[type]?.(msg);
 let panel, initialized=false, uploading=false;
+const batchSelected=new Set(),batchUndo=new Map();
+let batchScope=null;
 const selected=()=>{const c=ctx(); if(c.groupId) return null; const ch=c.characters?.[c.characterId];return ch?.avatar&&ch.avatar!=='none'?{key:`avatar:${ch.avatar}`,name:ch.name||c.name2}:null;};
 function settings(){const s=ctx().extensionSettings; if(!s[KEY]||typeof s[KEY]!=='object')s[KEY]={};const v=s[KEY]; v.enabled??=true;v.inject??=true;v.strip??=true;v.recent??=20;v.profiles??={};return v;}
 const cardJobs=new Map(),cardTimers=new Map(),cardErrors=new Map();
@@ -67,7 +69,7 @@ function currentType(){return mediaType($('media-type')?.value)??'CG';}
 function currentCat(){const name=$('category')?.value;return profile()?.categories.find(c=>mediaType(c.type)===currentType()&&c.name===name);}
 function status(message){$('status').textContent=message;}
 function refreshUI(preferred){if(!panel)return;const s=settings(),ch=selected(),p=profile();const prev=preferred??$('category').value;$('enabled').checked=s.enabled;$('inject').checked=s.inject;$('strip').checked=s.strip;$('recent').value=s.recent;$('character').textContent=ch?ch.name:'请先打开单角色聊天（暂不支持群聊）';const categories=p?.categories??[];$('count').textContent=`${categories.length} 类 · ${categories.reduce((n,c)=>n+c.ids.length,0)} 张`;
-    const shown=categories.filter(c=>mediaType(c.type)===currentType());const sel=$('category');sel.replaceChildren();for(const c of shown){const o=document.createElement('option');o.value=c.name;o.textContent=`${c.name} (${c.ids.length})`;sel.append(o);}if(shown.some(c=>c.name===prev))sel.value=prev;refreshCategory();$('actions').disabled=!ch;refreshCardStatus();
+    const shown=categories.filter(c=>mediaType(c.type)===currentType());const sel=$('category');sel.replaceChildren();for(const c of shown){const o=document.createElement('option');o.value=c.name;o.textContent=`${c.name} (${c.ids.length})`;sel.append(o);}if(shown.some(c=>c.name===prev))sel.value=prev;refreshCategory();$('actions').disabled=!ch;refreshCardStatus();refreshBatch();
 }
 function refreshCategory(){const c=currentCat();$('editname').value=c?.name??'';$('aliases').value=c?.aliases.join('、')??'';$('ids').value=c?.ids.join('\n')??'';$('preview').replaceChildren();$('show-preview').textContent='显示前 12 张缩略图';$('upload').disabled=uploading||mediaExt(currentType())!=='png';}
 function ensure(){const p=profile(true);if(!p)throw new Error('请先选择一个单角色聊天');return p;}
@@ -75,8 +77,72 @@ function guard(fn){return async(...args)=>{try{await fn(...args);}catch(e){conso
 function bind(id,event,fn){$(id).addEventListener(event,guard(fn));}
 function download(obj,name){const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function addIds(name,ids,type=currentType()){const p=ensure();p.categories=mergeCategories(p.categories,[typedCategory(type,{name,ids,aliases:[]})]);saveGallery();refreshUI(name);}
+function batchCategories(){
+    const type=currentType();return (profile()?.categories??[]).filter(c=>mediaType(c.type)===type);
+}
+function visibleBatchCategories(){
+    const query=normalize($('batch-search').value).toLowerCase();
+    return batchCategories().filter(c=>!query||[c.name,...c.aliases].some(x=>normalize(x).toLowerCase().includes(query)));
+}
+function refreshBatchControls(){
+    const p=profile(),ch=selected();
+    const chosen=batchCategories().filter(c=>batchSelected.has(c.name));
+    const visible=visibleBatchCategories(),visibleSet=new Set(visible.map(c=>c.name));
+    const hidden=chosen.filter(c=>!visibleSet.has(c.name)).length;
+    $('batch-count').textContent=`已选 ${chosen.length} 类 · ${chosen.reduce((n,c)=>n+c.ids.length,0)} 张${hidden?'（含 '+hidden+' 个筛选隐藏项）':''}；显示 ${visible.length} 类`;
+    const target=mediaType($('batch-target').value);
+    $('batch-delete').disabled=uploading||!chosen.length;
+    $('batch-move').disabled=uploading||!chosen.length||!target||target===currentType();
+    $('batch-all').disabled=!visible.length;
+    $('batch-clear').disabled=!chosen.length;
+    const undo=ch&&batchUndo.get(ch.key);
+    $('batch-undo').disabled=uploading||!undo||!p||p.categories!==undo.after;
+}
+function refreshBatch(){
+    if(!panel||!$('batch-list'))return;
+    const scope=JSON.stringify([selected()?.key??null,currentType()]);
+    if(scope!==batchScope){batchScope=scope;batchSelected.clear();$('batch-search').value='';$('batch-target').value='';}
+    const cats=batchCategories(),names=new Set(cats.map(c=>c.name));
+    for(const name of batchSelected)if(!names.has(name))batchSelected.delete(name);
+    for(const opt of $('batch-target').options)opt.disabled=opt.value===currentType();
+    const list=$('batch-list');list.replaceChildren();
+    for(const c of visibleBatchCategories()){
+        const label=document.createElement('label'),box=document.createElement('input'),text=document.createElement('span');
+        box.type='checkbox';box.checked=batchSelected.has(c.name);
+        text.textContent=`${c.name} (${c.ids.length})`;label.append(box,text);list.append(label);
+        box.addEventListener('change',()=>{if(box.checked)batchSelected.add(c.name);else batchSelected.delete(c.name);refreshBatchControls();});
+    }
+    if(!list.childElementCount){const empty=document.createElement('span');empty.textContent='当前筛选下没有分类';list.append(empty);}
+    refreshBatchControls();
+}
+function executeBatch(move){
+    if(uploading)throw new Error('请先等待图片上传结束');
+    refreshBatch();const p=profile(),ch=selected(),source=currentType();
+    if(!p||!ch)throw new Error('请选择已有图库的角色');
+    const target=move?mediaType($('batch-target').value):null;
+    if(move&&!target)throw new Error('请选择目标媒体类型');
+    const result=planCategoryBatch(p.categories,source,[...batchSelected],target);
+    const preview=result.names.slice(0,8).join('、')+(result.count>8?' 等':'');
+    const detail=`${ch.name} · ${source}：${result.count} 类 / ${result.imageCount} 张\n${preview}`;
+    const mergeNote=result.conflicts.length?`\n目标类型中 ${result.conflicts.length} 个同名分类将合并并去重。`:'';
+    const message=move?`将以下分类移动至 ${target}？\n${detail}${mergeNote}\n保留名称、别名与 ID。只改变媒体类型（.${mediaExt(source)} → .${mediaExt(target)}），不会转换或重新上传文件。`:`批量删除以下分类？\n${detail}\n仅删除当前角色图库索引，不删除 Catbox 文件及历史消息。`;
+    if(!confirm(message))return;
+    const before=structuredClone(p.categories);
+    p.categories=result.categories;batchUndo.set(ch.key,{before,after:p.categories,source});
+    batchSelected.clear();saveGallery(ch.key);
+    if(move)$('media-type').value=target;
+    refreshUI(move?result.names[0]:undefined);
+    status(move?`已将 ${result.count} 类（${result.imageCount} 张索引）移至 ${target}${result.conflicts.length?'，合并 '+result.conflicts.length+' 个同名分类':''}。`:`已删除 ${result.count} 类（${result.imageCount} 张索引），Catbox 文件未删除。`);
+}
+function undoBatch(){
+    const ch=selected(),p=profile(),undo=ch&&batchUndo.get(ch.key);
+    if(uploading||!p||!undo||p.categories!==undo.after)throw new Error('没有可撤销的操作，或图库已被其他操作修改');
+    if(!confirm('撤销当前角色的上一次批量操作，恢复操作前的图库？'))return;
+    p.categories=undo.before;batchUndo.delete(ch.key);batchSelected.clear();
+    $('media-type').value=undo.source;saveGallery(ch.key);refreshUI();status('已撤销上一次批量操作');
+}
 function createPanel(){if(panel)return;const target=document.querySelector('#extensions_settings2')??document.querySelector('#extensions_settings');if(!target){console.error('[ST CG Manager] settings container not found');return;}panel=document.createElement('div');panel.className='stcg-panel inline-drawer';panel.innerHTML=`
-<details><summary><b>ST CG Manager · 插图库管理器 v0.4.1</b></summary>
+<details><summary><b>ST CG Manager · 插图库管理器 v0.4.2</b></summary>
 <div class="stcg-body">
 <div class="stcg-head"><strong id="cg-character"></strong><span id="cg-count"></span></div>
 <div class="stcg-row"><label><input type="checkbox" id="cg-enabled">启用</label><label><input type="checkbox" id="cg-inject">自动注入分类</label><label><input type="checkbox" id="cg-strip">隐藏历史媒体标签</label></div>
@@ -88,6 +154,18 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <label>已有 random 列表<textarea id="cg-legacy" rows="5" placeholder="立绘:{{random::立绘abc123::立绘def456}}"></textarea></label>
 <button type="button" class="menu_button" id="cg-import-legacy">解析并合并</button>
 <hr><label>分类<select id="cg-category"></select></label>
+<details class="stcg-batch"><summary><b>分类批量管理（删除 / 移动）</b></summary>
+<div class="stcg-batch-body">
+<p class="stcg-help">仅管理当前角色、上方选中的媒体类型。勾选整个分类；切换角色或媒体类型时清空勾选。</p>
+<input id="cg-batch-search" type="text" placeholder="搜索分类名称或别名">
+<div class="stcg-row"><button type="button" class="menu_button" id="cg-batch-all">全选当前筛选</button><button type="button" class="menu_button" id="cg-batch-clear">取消全选</button></div>
+<div id="cg-batch-list" class="stcg-batch-list"></div>
+<div id="cg-batch-count" role="status" aria-live="polite"></div>
+<label>移动到媒体类型<select id="cg-batch-target"><option value="">请选择目标</option><option value="CG">CG · 剧情 PNG</option><option value="图片">图片 · 朋友圈 PNG</option><option value="JG">JG · 静态 JPG</option><option value="GF">GF · 动态 GIF</option></select></label>
+<div class="stcg-row"><button type="button" class="menu_button" id="cg-batch-move">批量移动</button><button type="button" class="menu_button" id="cg-batch-delete">批量删除</button></div>
+<button type="button" class="menu_button" id="cg-batch-undo">撤销上次批量操作</button>
+<p class="stcg-help">移动仅修改图库类型，同名分类合并去重；请确认目标类型与原文件格式一致。删除不删除 Catbox 文件。撤销仅在本次页面会话且图库尚未被其他操作修改时可用。</p>
+</div></details>
 <div class="stcg-row"><input id="cg-newname" type="text" placeholder="新分类名称"><button type="button" class="menu_button" id="cg-create">创建分类</button></div>
 <label>分类名称<input id="cg-editname" type="text"></label>
 <label>别名（用顿号、逗号或换行分隔）<textarea id="cg-aliases" rows="2"></textarea></label>
@@ -110,6 +188,13 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
     bind('import-legacy','click',()=>{const p=ensure();const out=parseLegacy($('legacy').value,currentType());if(!out.categories.length)throw new Error(out.warnings.slice(0,10).join('\n')||'没有发现有效分类');p.categories=mergeCategories(p.categories,out.categories);saveGallery();refreshUI();status(`导入 ${out.categories.length} 类；${out.warnings.length} 条警告\n${out.warnings.slice(0,30).join('\n')}`);});
     bind('media-type','change',()=>refreshUI());
     bind('category','change',refreshCategory);
+    bind('batch-search','input',refreshBatch);
+    bind('batch-target','change',refreshBatchControls);
+    bind('batch-all','click',()=>{for(const c of visibleBatchCategories())batchSelected.add(c.name);refreshBatch();});
+    bind('batch-clear','click',()=>{batchSelected.clear();refreshBatch();});
+    bind('batch-move','click',()=>executeBatch(true));
+    bind('batch-delete','click',()=>executeBatch(false));
+    bind('batch-undo','click',undoBatch);
     bind('create','click',()=>{const name=normalize($('newname').value);if(!validCategory(name))throw new Error('分类名称无效');addIds(name,[]);$('newname').value='';});
     bind('save-cat','click',()=>{const p=ensure(),old=currentCat();if(!old)throw new Error('请先选择分类');const name=normalize($('editname').value);if(!validCategory(name))throw new Error('分类名称无效');if(name!==old.name&&p.categories.some(c=>mediaType(c.type)===currentType()&&c.name===name))throw new Error('同名分类已存在');const parsed=parseLinks($('ids').value,currentType());if(parsed.invalid.length)throw new Error(`无效链接或ID：${parsed.invalid.slice(0,5).join('、')}`);const aliases=$('aliases').value.split(/[、,，\n]+/).map(normalize).filter(Boolean);if(aliases.some(a=>!validCategory(a)))throw new Error('别名无效');p.categories=p.categories.map(c=>c===old?typedCategory(currentType(),{name,ids:parsed.ids,aliases:[...new Set(aliases.filter(a=>a!==name))]}):c);saveGallery();refreshUI(name);status('分类已保存');});
     bind('remove','click',()=>{const c=currentCat(),p=ensure();if(!c)return;if(!confirm(`仅删除本地分类「${c.name}」及其索引？猫箱图片不删除。`))return;p.categories=p.categories.filter(x=>x!==c);saveGallery();refreshUI();});
@@ -124,7 +209,7 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
     bind('repair-chat','click',repairChat);
     refreshUI();
 }
-async function uploadFiles(){if(uploading)return;const c=currentCat(),ch=selected(),files=[...$('files').files];if(!c||!ch||!files.length||mediaExt(c.type)!=='png')throw new Error('请选择 PNG 分类和 PNG 文件');if(!confirm(`将 ${files.length} 张图片上传至公开 Catbox 链接，并归入「${c.name}」？`))return;uploading=true;$('upload').disabled=true;const category=c.name,type=mediaType(c.type),key=ch.key;const errors=[];let success=0;
+async function uploadFiles(){if(uploading)return;const c=currentCat(),ch=selected(),files=[...$('files').files];if(!c||!ch||!files.length||mediaExt(c.type)!=='png')throw new Error('请选择 PNG 分类和 PNG 文件');if(!confirm(`将 ${files.length} 张图片上传至公开 Catbox 链接，并归入「${c.name}」？`))return;uploading=true;$('upload').disabled=true;refreshBatchControls();const category=c.name,type=mediaType(c.type),key=ch.key;const errors=[];let success=0;
     try{for(const file of files){if(!/\.png$/i.test(file.name)||file.size>20*1024*1024){errors.push(`${file.name}: 非PNG或超过20MiB`);continue;}try{status(`上传 ${success+errors.length+1}/${files.length}：${file.name}`);const headers={...ctx().getRequestHeaders(),'Content-Type':'application/octet-stream','X-CG-Filename':encodeURIComponent(file.name)};const r=await fetch('/api/plugins/st-cg-upload/upload',{method:'POST',headers,body:file,credentials:'same-origin'});if(!r.ok)throw new Error(r.status===404?'未安装服务端插件':`HTTP ${r.status} ${(await r.text()).slice(0,100)}`);const data=await r.json();const id=parseId(data.url,type);if(!id)throw new Error('上传返回了无效URL');const p=settings().profiles[key];if(!p)throw new Error('目标角色图库已移除；已上传：'+data.url);p.categories=mergeCategories(p.categories,[typedCategory(type,{name:category,ids:[id],aliases:[]})]);save();success++;}catch(e){errors.push(`${file.name}: ${e.message}`);if(String(e.message).includes('未安装服务端插件'))break;}}}finally{uploading=false;$('upload').disabled=mediaExt(currentType())!=='png';if(success)scheduleCardSync(key);refreshUI();status(`成功 ${success}/${files.length}，错误 ${errors.length}\n${errors.join('\n')}`);}
 }
 // v0.2.1: CG selections belong to per-message/per-swipe metadata, not mes.
@@ -341,7 +426,7 @@ function init(){
     if(e.CHARACTER_EDITED)c.eventSource.on(e.CHARACTER_EDITED,()=>{hydrateCurrentCard();refreshUI();refreshPrompt();});
     c.eventSource.on(e.GENERATION_STARTED,(type)=>refreshPrompt(type));
     refreshPrompt();restoreManaged({render:false}).catch(e=>console.error('[ST CG Manager] restore failed',e));
-    console.log('[ST CG Manager] v0.4.1 ready');
+    console.log('[ST CG Manager] v0.4.2 ready');
 }
 function boot(){const c=ctx();const e=c.eventTypes??c.event_types;if(e.APP_READY)c.eventSource.on(e.APP_READY,init);else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 if(globalThis.SillyTavern?.getContext)boot();else if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('load',boot,{once:true});

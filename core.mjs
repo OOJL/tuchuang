@@ -143,3 +143,27 @@ export function cleanProfile(value) {
     if(!value || !Array.isArray(value.categories)) throw new Error('无效的图库：缺少 categories 数组');
     return {categories:mergeCategories([],value.categories.filter(c=>c&&typeof c==='object'))};
 }
+
+// Batch operations are scoped to an exact source media type in one profile.
+// Bare Catbox IDs are preserved: moving corrects their lookup type, not the file.
+export function planCategoryBatch(categories, sourceType, names, targetType = null) {
+    const source = mediaType(sourceType);
+    const target = targetType === null ? null : mediaType(targetType);
+    if (!source || (targetType !== null && !target)) throw new Error('媒体类型无效');
+    if (target === source) throw new Error('目标类型不能与原类型相同');
+    if (!Array.isArray(categories) || !Array.isArray(names) || !names.length) throw new Error('请至少勾选一个分类');
+    if (names.some(name => typeof name !== 'string')) throw new Error('分类名称无效');
+    const wanted = new Set(names);
+    const chosen = categories.filter(c => mediaType(c.type) === source && wanted.has(c.name));
+    if (chosen.length !== wanted.size) throw new Error('部分分类已经改变，请重新勾选');
+    const kept = categories.filter(c => !(mediaType(c.type) === source && wanted.has(c.name)));
+    const conflicts = target === null ? [] : chosen.filter(c => kept.some(k => mediaType(k.type) === target && k.name === c.name)).map(c => c.name);
+    const moved = target === null ? [] : chosen.map(c => typedCategory(target, {name:c.name, ids:[...c.ids], aliases:[...c.aliases]}));
+    return {
+        categories: target === null ? kept : mergeCategories(kept, moved),
+        count: chosen.length,
+        imageCount: chosen.reduce((n,c)=>n+c.ids.length,0),
+        conflicts,
+        names: chosen.map(c=>c.name),
+    };
+}
