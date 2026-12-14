@@ -142,7 +142,7 @@ function undoBatch(){
     $('media-type').value=undo.source;saveGallery(ch.key);refreshUI();status('已撤销上一次批量操作');
 }
 function createPanel(){if(panel)return;const target=document.querySelector('#extensions_settings2')??document.querySelector('#extensions_settings');if(!target){console.error('[ST CG Manager] settings container not found');return;}panel=document.createElement('div');panel.className='stcg-panel inline-drawer';panel.innerHTML=`
-<details><summary><b>ST CG Manager · 插图库管理器 v0.4.3</b></summary>
+<details><summary><b>ST CG Manager · 插图库管理器 v0.4.4</b></summary>
 <div class="stcg-body">
 <div class="stcg-head"><strong id="cg-character"></strong><span id="cg-count"></span></div>
 <div class="stcg-row"><label><input type="checkbox" id="cg-enabled">启用</label><label><input type="checkbox" id="cg-inject">自动注入分类</label><label><input type="checkbox" id="cg-strip">隐藏历史媒体标签</label></div>
@@ -153,7 +153,8 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <div class="stcg-card-share"><b>角色卡共享图库</b><div id="cg-card-status" role="status" aria-live="polite"></div><label><input type="checkbox" id="cg-card-auto">修改图库后自动同步至角色卡</label><button type="button" class="menu_button" id="cg-embed-card">写入 / 同步图库至角色卡（分享）</button><p>同步成功后正常导出 PNG 或 JSON。其他安装新版插件的玩家打开角色即可自动读取图库，无需整理世界书。索引会随角色卡分享。</p></div><hr>
 <label>媒体类型<select id="cg-media-type"><option value="CG">CG · 剧情 PNG</option><option value="图片">图片 · 朋友圈 PNG</option><option value="JG">JG · 静态 JPG</option><option value="GF">GF · 动态 GIF</option></select></label>
 <p>选择媒体类型后导入对应列表；不同类型的同名分类相互独立。</p>
-<label>已有 random 列表<textarea id="cg-legacy" rows="5" placeholder="立绘:{{random::立绘abc123::立绘def456}}"></textarea></label>
+<label>批量导入分类列表<textarea id="cg-legacy" rows="5" placeholder="立绘abc123&#10;立绘def456&#10;微笑:{{random::微笑ghi789}}"></textarea></label>
+<p class="stcg-help">支持每行一条“分类名称+六位ID”、旧 random 宏和带冒号的分类列表。同名分类自动合并去重。</p>
 <button type="button" class="menu_button" id="cg-import-legacy">解析并合并</button>
 <hr><label>分类<select id="cg-category"></select></label>
 <details class="stcg-batch"><summary><b>分类批量管理（删除 / 移动）</b></summary>
@@ -582,7 +583,7 @@ function init(){
     for(const event of [e.CHARACTER_MESSAGE_RENDERED,e.MESSAGE_UPDATED,e.MESSAGE_SWIPED,e.MORE_MESSAGES_LOADED])if(event)c.eventSource.on(event,()=>refreshRerollControls());
     refreshRerollControls();
     refreshPrompt();restoreManaged({render:false}).catch(e=>console.error('[ST CG Manager] restore failed',e));
-    console.log('[ST CG Manager] v0.4.3 ready');
+    console.log('[ST CG Manager] v0.4.4 ready');
 }
 function boot(){const c=ctx();const e=c.eventTypes??c.event_types;if(e.APP_READY)c.eventSource.on(e.APP_READY,init);else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 if(globalThis.SillyTavern?.getContext)boot();else if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('load',boot,{once:true});

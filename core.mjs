@@ -52,12 +52,31 @@ export function mergeCategories(left, right) {
 }
 export function parseLegacy(text,type='CG') {
     type=mediaType(type); if(!type)throw new Error('Unknown media type');
-    const categories = [], warnings = [];
+    // Accumulate each classification once, including flat exports with one ID
+    // per line. This preserves order without repeatedly copying large ID lists.
+    const categories = new Map(), warnings = [];
+    const append = item => {
+        const previous = categories.get(item.name);
+        if (!previous) { categories.set(item.name,item); return; }
+        for (const id of item.ids) previous.ids.push(id);
+        for (const alias of item.aliases) previous.aliases.push(alias);
+    };
     for (const [i,raw] of String(text).split(/\r?\n/).entries()) {
         const line = raw.trim();
         if (!line || /^\[[^\]\r\n]+\]$/.test(line)) continue;
         const at = line.search(/[:：]/);
-        if (at < 1) { warnings.push(`第 ${i+1} 行：缺少分类冒号`); continue; }
+        if (at < 1) {
+            // Flat list: category name immediately followed by a six-character
+            // Catbox ID (an optional space before the ID is also accepted).
+            // A bare ID or URL has no category, so do not invent one.
+            const entry=at===-1 ? legacyId(line,type) : null;
+            if (entry?.alias) {
+                append(typedCategory(type,{name:entry.alias,ids:[entry.id],aliases:[]}));
+            } else {
+                warnings.push(`第 ${i+1} 行：缺少分类冒号，或无法识别分类名称+六位ID`);
+            }
+            continue;
+        }
         const name = normalize(line.slice(0,at));
         if (!validCategory(name)) { warnings.push(`第 ${i+1} 行：分类名无效`); continue; }
         const body = line.slice(at+1);
@@ -71,10 +90,10 @@ export function parseLegacy(text,type='CG') {
             item.ids.push(entry.id);
             if (entry.alias && entry.alias!==name) item.aliases.push(entry.alias);
         }
-        if (item.ids.length) categories.push(item);
+        if (item.ids.length) append(item);
         else warnings.push(`第 ${i+1} 行：没有有效图片`);
     }
-    return {categories:mergeCategories([],categories),warnings};
+    return {categories:mergeCategories([], [...categories.values()]),warnings};
 }
 export function parseLinks(text,type='CG') {
     const ids=[],invalid=[];
