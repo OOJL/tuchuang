@@ -186,3 +186,31 @@ export function planCategoryBatch(categories, sourceType, names, targetType = nu
         names: chosen.map(c=>c.name),
     };
 }
+
+// Global and character-specific pools stay separate on disk. An exact local
+// name/type takes precedence for generation, rather than mixing character art.
+export const GLOBAL_GALLERY_KEY = 'global:shared';
+export function effectiveCategories(local=[],shared=[],useShared=true) {
+    if(!useShared||!shared.length)return local;
+    const keys=new Set(local.map(c=>mediaKey(c.type,c.name)));
+    return [...local,...shared.filter(c=>!keys.has(mediaKey(c.type,c.name)))];
+}
+
+// Pure transfer plan: validate before changing either gallery.
+export function planGalleryTransfer(source,target,type,names) {
+    const removed=planCategoryBatch(source,type,names);
+    const wanted=new Set(removed.names);
+    const chosen=source.filter(c=>mediaType(c.type)===mediaType(type)&&wanted.has(c.name));
+    const conflicts=chosen.filter(c=>target.some(t=>mediaType(t.type)===mediaType(c.type)&&t.name===c.name)).map(c=>c.name);
+    return {...removed,source:removed.categories,target:mergeCategories(target,chosen),conflicts};
+}
+
+export function renameGalleryCategory(categories,type,oldName,newName,{keepAlias=true}={}) {
+    type=mediaType(type);newName=normalize(newName);
+    if(!type||!validCategory(newName))throw new Error('分类名称无效');
+    const old=categories.find(c=>mediaType(c.type)===type&&c.name===oldName);
+    if(!old)throw new Error('请先选择分类');
+    if(newName!==oldName&&categories.some(c=>mediaType(c.type)===type&&c.name===newName))throw new Error('同名分类已存在，请先选择其他名称');
+    if(newName===oldName)return categories;
+    return categories.map(c=>c===old?typedCategory(type,{name:newName,ids:[...old.ids],aliases:[...new Set([...old.aliases,...(keepAlias?[oldName]:[])].filter(a=>a!==newName))]}):c);
+}
