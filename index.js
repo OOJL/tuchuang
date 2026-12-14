@@ -88,7 +88,7 @@ function status(message){$('status').textContent=message;}
 function refreshUI(preferred){if(!panel)return;const s=settings(),ch=managedSelection(),p=managedProfile();const prev=preferred??$('category').value;$('enabled').checked=s.enabled;$('inject').checked=s.inject;$('strip').checked=s.strip;$('reroll').checked=s.reroll;$('recent').value=s.recent;$('use-global').checked=s.useGlobal;$('scope').value=managementScope;$('card-share').hidden=managementScope==='global';$('character').textContent=ch?(managementScope==='global'?'全局图库 · 当前角色：'+(selected()?.name??'未选择'):ch.name):'请先打开单角色聊天（暂不支持群聊）';const categories=p?.categories??[];$('count').textContent=`${categories.length} 类 · ${categories.reduce((n,c)=>n+c.ids.length,0)} 张`;
     const shown=categories.filter(c=>mediaType(c.type)===currentType());const sel=$('category');sel.replaceChildren();for(const c of shown){const o=document.createElement('option');o.value=c.name;o.textContent=`${c.name} (${c.ids.length})`;sel.append(o);}if(shown.some(c=>c.name===prev))sel.value=prev;refreshCategory();$('actions').disabled=!ch;refreshCardStatus();refreshBatch();
 }
-function refreshCategory(){const c=currentCat();$('rename-cat').disabled=!c||uploading;$('transfer-one').disabled=!c||uploading||!selected();$('transfer-one').textContent=managementScope==='global'?'移入当前角色专属图库':'移至全局图库';$('editname').value=c?.name??'';$('aliases').value=c?.aliases.join('、')??'';$('ids').value=c?.ids.join('\n')??'';$('preview').replaceChildren();$('show-preview').textContent='显示前 12 张缩略图';$('upload').disabled=uploading||mediaExt(currentType())!=='png';}
+function refreshCategory(){const c=currentCat();$('rename-cat').disabled=!c||uploading;$('transfer-one').disabled=!c||uploading||!selected();$('transfer-one').textContent=managementScope==='global'?'移入当前角色专属图库':'移至全局图库';$('copy-one').disabled=!c||uploading||!selected();$('copy-one').textContent=managementScope==='global'?'复制到当前角色专属图库':'复制到全局图库';$('editname').value=c?.name??'';$('aliases').value=c?.aliases.join('、')??'';$('ids').value=c?.ids.join('\n')??'';$('preview').replaceChildren();$('show-preview').textContent='显示前 12 张缩略图';$('upload').disabled=uploading||mediaExt(currentType())!=='png';}
 function ensure(){const p=managedProfile(true);if(!p)throw new Error('请先选择一个单角色聊天或全局图库');return p;}
 function guard(fn){return async(...args)=>{try{await fn(...args);}catch(e){console.error('[ST CG Manager]',e);status(String(e.message??e));toast(String(e.message??e),'error');}};}
 function bind(id,event,fn){$(id).addEventListener(event,guard(fn));}
@@ -102,7 +102,7 @@ function visibleBatchCategories(){
     return batchCategories().filter(c=>!query||[c.name,...c.aliases].some(x=>normalize(x).toLowerCase().includes(query)));
 }
 function refreshBatchControls(){
-    $('transfer-one').disabled=uploading||!currentCat()||!selected();$('rename-cat').disabled=uploading||!currentCat();
+    $('transfer-one').disabled=uploading||!currentCat()||!selected();$('copy-one').disabled=$('transfer-one').disabled;$('rename-cat').disabled=uploading||!currentCat();
     const p=managedProfile(),ch=managedSelection();
     const chosen=batchCategories().filter(c=>batchSelected.has(c.name));
     const visible=visibleBatchCategories(),visibleSet=new Set(visible.map(c=>c.name));
@@ -115,6 +115,8 @@ function refreshBatchControls(){
     $('batch-clear').disabled=!chosen.length;
     $('transfer-batch').disabled=uploading||!chosen.length||!selected();
     $('transfer-batch').textContent=managementScope==='global'?'批量移入当前角色':'批量移至全局';
+    $('copy-batch').disabled=$('transfer-batch').disabled;
+    $('copy-batch').textContent=managementScope==='global'?'批量复制到当前角色':'批量复制到全局';
     $('transfer-undo').disabled=uploading||!canUndoTransfer();
     const undo=ch&&batchUndo.get(ch.key);
     $('batch-undo').disabled=uploading||!undo||!p||p.categories!==undo.after;
@@ -167,27 +169,28 @@ function canUndoTransfer(){
     const all=settings().profiles;
     return all[transferUndo.sourceKey]?.categories===transferUndo.afterSource&&all[transferUndo.targetKey]?.categories===transferUndo.afterTarget;
 }
-function transferCategories(names){
+function transferCategories(names,{copy=false}={}){
     if(uploading)throw new Error('请先等待图片上传结束');
     const local=selected();if(!local)throw new Error('请先打开目标角色的单角色聊天');
     const fromGlobal=managementScope==='global',sourceKey=fromGlobal?GLOBAL:local.key,targetKey=fromGlobal?local.key:GLOBAL;
     const source=managedProfile();if(!source)throw new Error('请选择已有分类');
     const target=fromGlobal?profile():globalProfile();
-    const result=planGalleryTransfer(source.categories,target?.categories??[],currentType(),names);
+    const result=planGalleryTransfer(source.categories,target?.categories??[],currentType(),names,{copy});
+    const action=copy?'复制':'移动';
     const from=fromGlobal?'全局图库':local.name+' 专属图库',to=fromGlobal?local.name+' 专属图库':'全局图库';
     const note=result.conflicts.length?'\n目标已有 '+result.conflicts.length+' 个同名同类型分类，将合并去重。':'';
-    if(!confirm(`将 ${result.count} 类 / ${result.imageCount} 张索引从「${from}」移动到「${to}」？\n源图库将移除所选分类，Catbox 文件不变。${note}`))return;
+    if(!confirm(`将 ${result.count} 类 / ${result.imageCount} 张索引从「${from}」${action}到「${to}」？\n${copy?'保留源图库的全部分类及图片索引，两边可独立编辑。':'源图库将移除所选分类。'}Catbox 文件不变。${note}`))return;
     const dest=target??(fromGlobal?profile(true):globalProfile(true));
     const beforeSource=source.categories,beforeTarget=dest.categories;
-    source.categories=result.source;dest.categories=result.target;
-    transferUndo={sourceKey,targetKey,beforeSource,beforeTarget,afterSource:source.categories,afterTarget:dest.categories,from,to};
-    batchSelected.clear();saveGallery(local.key);refreshUI();status(`已从 ${from} 移动 ${result.count} 类 / ${result.imageCount} 张索引至 ${to}。${result.conflicts.length?' 同名分类已合并。':''}`);
+    if(!copy)source.categories=result.source;dest.categories=result.target;
+    transferUndo={sourceKey,targetKey,beforeSource,beforeTarget,afterSource:source.categories,afterTarget:dest.categories,from,to,copy};
+    batchSelected.clear();saveGallery(copy?targetKey:local.key);refreshUI();status(`已从 ${from} ${action} ${result.count} 类 / ${result.imageCount} 张索引至 ${to}。${copy?' 源图库保留。':''}${result.conflicts.length?' 同名分类已合并。':''}`);
 }
 function undoTransfer(){
     if(uploading||!canUndoTransfer())throw new Error('没有可撤销的迁移，或源/目标图库已经被修改');
-    const u=transferUndo;if(!confirm(`撤销「${u.from} → ${u.to}」的上次迁移？`))return;
-    const all=settings().profiles;all[u.sourceKey].categories=u.beforeSource;all[u.targetKey].categories=u.beforeTarget;transferUndo=null;
-    batchSelected.clear();saveGallery(u.sourceKey===GLOBAL?u.targetKey:u.sourceKey);refreshUI();status('已撤销上次跨图库迁移');
+    const u=transferUndo;const action=u.copy?'复制':'迁移';if(!confirm(`撤销「${u.from} → ${u.to}」的上次${action}？`))return;
+    const all=settings().profiles;if(!u.copy)all[u.sourceKey].categories=u.beforeSource;all[u.targetKey].categories=u.beforeTarget;transferUndo=null;
+    batchSelected.clear();saveGallery(u.copy?u.targetKey:(u.sourceKey===GLOBAL?u.targetKey:u.sourceKey));refreshUI();status('已撤销上次跨图库'+action);
 }
 function renameSelected(){
     if(uploading)throw new Error('请先等待图片上传结束');
@@ -197,7 +200,7 @@ function renameSelected(){
     saveGallery();refreshUI(name);status('分类已改名，旧名称保留为别名');
 }
 function createPanel(){if(panel)return;const target=document.querySelector('#extensions_settings2')??document.querySelector('#extensions_settings');if(!target){console.error('[ST CG Manager] settings container not found');return;}panel=document.createElement('div');panel.className='stcg-panel inline-drawer';panel.innerHTML=`
-<details><summary><b>ST CG Manager · 插图库管理器 v0.4.5</b></summary>
+<details><summary><b>ST CG Manager · 插图库管理器 v0.4.6</b></summary>
 <div class="stcg-body">
 <div class="stcg-head"><strong id="cg-character"></strong><span id="cg-count"></span></div>
 <div class="stcg-row"><label><input type="checkbox" id="cg-enabled">启用</label><label><input type="checkbox" id="cg-inject">自动注入分类</label><label><input type="checkbox" id="cg-strip">隐藏历史媒体标签</label></div>
@@ -215,7 +218,7 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <p class="stcg-help">支持每行一条“分类名称+六位ID”、旧 random 宏和带冒号的分类列表。同名分类自动合并去重。</p>
 <button type="button" class="menu_button" id="cg-import-legacy">解析并合并</button>
 <hr><label>分类<select id="cg-category"></select></label>
-<details class="stcg-batch"><summary><b>分类批量管理（删除 / 移动）</b></summary>
+<details class="stcg-batch"><summary><b>分类批量管理（删除 / 移动 / 复制）</b></summary>
 <div class="stcg-batch-body">
 <p class="stcg-help">仅管理所选图库及媒体类型。切换图库、角色或媒体类型时清空勾选。</p>
 <input id="cg-batch-search" type="text" placeholder="搜索分类名称或别名">
@@ -225,13 +228,15 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <label>移动到媒体类型<select id="cg-batch-target"><option value="">请选择目标</option><option value="CG">CG · 剧情 PNG</option><option value="图片">图片 · 朋友圈 PNG</option><option value="JG">JG · 静态 JPG</option><option value="GF">GF · 动态 GIF</option></select></label>
 <div class="stcg-row"><button type="button" class="menu_button" id="cg-batch-move">批量移动</button><button type="button" class="menu_button" id="cg-batch-delete">批量删除</button></div>
 <button type="button" class="menu_button" id="cg-batch-undo">撤销上次批量操作</button>
-<button type="button" class="menu_button" id="cg-transfer-batch">批量跨图库移动</button>
+<div class="stcg-row"><button type="button" class="menu_button" id="cg-transfer-batch">批量跨图库移动</button><button type="button" class="menu_button" id="cg-copy-batch">批量复制到全局</button></div>
 <p class="stcg-help">移动仅修改图库类型，同名分类合并去重；请确认目标类型与原文件格式一致。删除不删除 Catbox 文件。撤销仅在本次页面会话且图库尚未被其他操作修改时可用。</p>
 </div></details>
 <div class="stcg-row"><input id="cg-newname" type="text" placeholder="新分类名称"><button type="button" class="menu_button" id="cg-create">创建分类</button></div>
 <label>分类名称<input id="cg-editname" type="text"></label>
 <button type="button" class="menu_button" id="cg-rename-cat">仅修改分类名称</button>
-<div class="stcg-row"><button type="button" class="menu_button" id="cg-transfer-one">移至全局图库</button><button type="button" class="menu_button" id="cg-transfer-undo">撤销上次跨图库迁移</button></div>
+<div class="stcg-row"><button type="button" class="menu_button" id="cg-transfer-one">移至全局图库</button><button type="button" class="menu_button" id="cg-copy-one">复制到全局图库</button></div>
+<button type="button" class="menu_button" id="cg-transfer-undo">撤销上次跨图库移动 / 复制</button>
+<p class="stcg-help">复制保留源分类，移动则移除源分类。目标同名同类型分类合并去重；两边独立管理，只复制 Catbox 索引。</p>
 <label>别名（用顿号、逗号或换行分隔）<textarea id="cg-aliases" rows="2"></textarea></label>
 <label>图片 ID（每行一条，可粘贴对应类型的 Catbox 链接）<textarea id="cg-ids" rows="6"></textarea></label>
 <div class="stcg-row"><button type="button" class="menu_button" id="cg-save-cat">保存分类</button><button type="button" class="menu_button" id="cg-remove">删除分类</button><button type="button" class="menu_button" id="cg-show-preview">显示前 12 张缩略图</button></div>
@@ -251,6 +256,8 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
     bind('rename-cat','click',renameSelected);
     bind('transfer-one','click',()=>{const c=currentCat();if(!c)throw new Error('请先选择分类');transferCategories([c.name]);});
     bind('transfer-batch','click',()=>transferCategories([...batchSelected]));
+    bind('copy-one','click',()=>{const c=currentCat();if(!c)throw new Error('请先选择分类');transferCategories([c.name],{copy:true});});
+    bind('copy-batch','click',()=>transferCategories([...batchSelected],{copy:true}));
     bind('transfer-undo','click',undoTransfer);
     bind('embed-card','click',embedCurrentCard);
     bind('card-auto','change',()=>{if(managementScope!=='local'||!selected())return;const p=profile(true),key=selected().key;p.cardAuto=$('card-auto').checked;ctx().saveSettingsDebounced();if(p.cardAuto)scheduleCardSync(key);else if(cardTimers.has(key)){clearTimeout(cardTimers.get(key));cardTimers.delete(key);}refreshCardStatus();});
@@ -650,7 +657,7 @@ function init(){
     for(const event of [e.CHARACTER_MESSAGE_RENDERED,e.MESSAGE_UPDATED,e.MESSAGE_SWIPED,e.MORE_MESSAGES_LOADED])if(event)c.eventSource.on(event,()=>refreshRerollControls());
     refreshRerollControls();
     refreshPrompt();restoreManaged({render:false}).catch(e=>console.error('[ST CG Manager] restore failed',e));
-    console.log('[ST CG Manager] v0.4.5 ready');
+    console.log('[ST CG Manager] v0.4.6 ready');
 }
 function boot(){const c=ctx();const e=c.eventTypes??c.event_types;if(e.APP_READY)c.eventSource.on(e.APP_READY,init);else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 if(globalThis.SillyTavern?.getContext)boot();else if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('load',boot,{once:true});

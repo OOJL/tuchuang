@@ -196,13 +196,14 @@ export function effectiveCategories(local=[],shared=[],useShared=true) {
     return [...local,...shared.filter(c=>!keys.has(mediaKey(c.type,c.name)))];
 }
 
-// Pure transfer plan: validate before changing either gallery.
-export function planGalleryTransfer(source,target,type,names) {
+// Pure transfer plan: validate before changing either gallery. Copy retains source identity.
+export function planGalleryTransfer(source,target,type,names,{copy=false}={}) {
     const removed=planCategoryBatch(source,type,names);
     const wanted=new Set(removed.names);
     const chosen=source.filter(c=>mediaType(c.type)===mediaType(type)&&wanted.has(c.name));
     const conflicts=chosen.filter(c=>target.some(t=>mediaType(t.type)===mediaType(c.type)&&t.name===c.name)).map(c=>c.name);
-    return {...removed,source:removed.categories,target:mergeCategories(target,chosen),conflicts};
+    const remaining=copy?source:removed.categories;
+    return {...removed,categories:remaining,source:remaining,target:mergeCategories(target,chosen),conflicts};
 }
 
 export function renameGalleryCategory(categories,type,oldName,newName,{keepAlias=true}={}) {
