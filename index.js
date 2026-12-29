@@ -1,4 +1,4 @@
-import {VERSION, HOST, normalize, validCategory, mergeCategories, parseLegacy, parseLinks, promptFor, matchCategory, stripCG, cleanProfile, parseId, MEDIA_TYPES, MEDIA_TAG, mediaType, mediaExt, mediaKey, mediaIdKey, mediaUrl, typedCategory, planCategoryBatch, GLOBAL_GALLERY_KEY, effectiveCategories, planGalleryTransfer, renameGalleryCategory} from './core.mjs';
+import {VERSION, HOST, LEGACY_HOST, canonicalMediaUrl, normalize, validCategory, mergeCategories, parseLegacy, parseLinks, promptFor, matchCategory, stripCG, cleanProfile, parseId, MEDIA_TYPES, MEDIA_TAG, mediaType, mediaExt, mediaKey, mediaIdKey, mediaUrl, typedCategory, planCategoryBatch, GLOBAL_GALLERY_KEY, effectiveCategories, planGalleryTransfer, renameGalleryCategory} from './core.mjs';
 import { readGallery, gallerySignature, hydrateGallery, persistGallery } from './card-gallery.mjs';
 const KEY='st_cg_manager_v1';
 const ctx=()=>globalThis.SillyTavern.getContext();
@@ -77,7 +77,7 @@ async function syncCard(key=selected()?.key){
 async function embedCurrentCard(){
     const p=profile(true),ch=selected();
     if(!p||!ch||managementScope!=='local')throw new Error('请在角色专属图库中同步角色卡');
-    if(!confirm('将当前角色的完整图库索引写入角色卡？之后导出的角色卡会携带这些分类和 Catbox ID。'))return;
+    if(!confirm('将当前角色的完整图库索引写入角色卡？之后导出的角色卡会携带这些分类和 六位图片 ID。'))return;
     p.cardAuto=true;ctx().saveSettingsDebounced();await syncCard(ch.key);
 }
 function refreshPrompt(type){const s=settings(),p=activeProfile();const value=s.enabled&&s.inject&&p&&!['quiet','impersonate'].includes(type)?promptFor(p.categories):'';ctx().setExtensionPrompt(KEY,value,1,1,false,0);}
@@ -148,14 +148,14 @@ function executeBatch(move){
     const preview=result.names.slice(0,8).join('、')+(result.count>8?' 等':'');
     const detail=`${ch.name} · ${source}：${result.count} 类 / ${result.imageCount} 张\n${preview}`;
     const mergeNote=result.conflicts.length?`\n目标类型中 ${result.conflicts.length} 个同名分类将合并并去重。`:'';
-    const message=move?`将以下分类移动至 ${target}？\n${detail}${mergeNote}\n保留名称、别名与 ID。只改变媒体类型（.${mediaExt(source)} → .${mediaExt(target)}），不会转换或重新上传文件。`:`批量删除以下分类？\n${detail}\n仅删除当前角色图库索引，不删除 Catbox 文件及历史消息。`;
+    const message=move?`将以下分类移动至 ${target}？\n${detail}${mergeNote}\n保留名称、别名与 ID。只改变媒体类型（.${mediaExt(source)} → .${mediaExt(target)}），不会转换或重新上传文件。`:`批量删除以下分类？\n${detail}\n仅删除当前角色图库索引，不删除 图床文件及历史消息。`;
     if(!confirm(message))return;
     const before=structuredClone(p.categories);
     p.categories=result.categories;batchUndo.set(ch.key,{before,after:p.categories,source});
     batchSelected.clear();saveGallery(ch.key);
     if(move)$('media-type').value=target;
     refreshUI(move?result.names[0]:undefined);
-    status(move?`已将 ${result.count} 类（${result.imageCount} 张索引）移至 ${target}${result.conflicts.length?'，合并 '+result.conflicts.length+' 个同名分类':''}。`:`已删除 ${result.count} 类（${result.imageCount} 张索引），Catbox 文件未删除。`);
+    status(move?`已将 ${result.count} 类（${result.imageCount} 张索引）移至 ${target}${result.conflicts.length?'，合并 '+result.conflicts.length+' 个同名分类':''}。`:`已删除 ${result.count} 类（${result.imageCount} 张索引），图床文件未删除。`);
 }
 function undoBatch(){
     const ch=managedSelection(),p=managedProfile(),undo=ch&&batchUndo.get(ch.key);
@@ -179,7 +179,7 @@ function transferCategories(names,{copy=false}={}){
     const action=copy?'复制':'移动';
     const from=fromGlobal?'全局图库':local.name+' 专属图库',to=fromGlobal?local.name+' 专属图库':'全局图库';
     const note=result.conflicts.length?'\n目标已有 '+result.conflicts.length+' 个同名同类型分类，将合并去重。':'';
-    if(!confirm(`将 ${result.count} 类 / ${result.imageCount} 张索引从「${from}」${action}到「${to}」？\n${copy?'保留源图库的全部分类及图片索引，两边可独立编辑。':'源图库将移除所选分类。'}Catbox 文件不变。${note}`))return;
+    if(!confirm(`将 ${result.count} 类 / ${result.imageCount} 张索引从「${from}」${action}到「${to}」？\n${copy?'保留源图库的全部分类及图片索引，两边可独立编辑。':'源图库将移除所选分类。'}图床文件不变。${note}`))return;
     const dest=target??(fromGlobal?profile(true):globalProfile(true));
     const beforeSource=source.categories,beforeTarget=dest.categories;
     if(!copy)source.categories=result.source;dest.categories=result.target;
@@ -200,7 +200,7 @@ function renameSelected(){
     saveGallery();refreshUI(name);status('分类已改名，旧名称保留为别名');
 }
 function createPanel(){if(panel)return;const target=document.querySelector('#extensions_settings2')??document.querySelector('#extensions_settings');if(!target){console.error('[ST CG Manager] settings container not found');return;}panel=document.createElement('div');panel.className='stcg-panel inline-drawer';panel.innerHTML=`
-<details><summary><b>ST CG Manager · 插图库管理器 v0.4.6</b></summary>
+<details><summary><b>ST CG Manager · 插图库管理器 v0.5.0</b></summary>
 <div class="stcg-body">
 <div class="stcg-head"><strong id="cg-character"></strong><span id="cg-count"></span></div>
 <div class="stcg-row"><label><input type="checkbox" id="cg-enabled">启用</label><label><input type="checkbox" id="cg-inject">自动注入分类</label><label><input type="checkbox" id="cg-strip">隐藏历史媒体标签</label></div>
@@ -215,7 +215,7 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <label>媒体类型<select id="cg-media-type"><option value="CG">CG · 剧情 PNG</option><option value="图片">图片 · 朋友圈 PNG</option><option value="JG">JG · 静态 JPG</option><option value="GF">GF · 动态 GIF</option></select></label>
 <p>选择媒体类型后导入对应列表；不同类型的同名分类相互独立。</p>
 <label>批量导入分类列表<textarea id="cg-legacy" rows="5" placeholder="立绘abc123&#10;立绘def456&#10;微笑:{{random::微笑ghi789}}"></textarea></label>
-<p class="stcg-help">支持每行一条“分类名称+六位ID”、旧 random 宏和带冒号的分类列表。同名分类自动合并去重。</p>
+<p class="stcg-help">支持批量工具 category_links.txt（分类名 空格 直链）、每行一条“分类名称+六位ID”、旧 random 宏和带冒号的分类列表。同名分类自动合并去重。</p>
 <button type="button" class="menu_button" id="cg-import-legacy">解析并合并</button>
 <hr><label>分类<select id="cg-category"></select></label>
 <details class="stcg-batch"><summary><b>分类批量管理（删除 / 移动 / 复制）</b></summary>
@@ -229,26 +229,26 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <div class="stcg-row"><button type="button" class="menu_button" id="cg-batch-move">批量移动</button><button type="button" class="menu_button" id="cg-batch-delete">批量删除</button></div>
 <button type="button" class="menu_button" id="cg-batch-undo">撤销上次批量操作</button>
 <div class="stcg-row"><button type="button" class="menu_button" id="cg-transfer-batch">批量跨图库移动</button><button type="button" class="menu_button" id="cg-copy-batch">批量复制到全局</button></div>
-<p class="stcg-help">移动仅修改图库类型，同名分类合并去重；请确认目标类型与原文件格式一致。删除不删除 Catbox 文件。撤销仅在本次页面会话且图库尚未被其他操作修改时可用。</p>
+<p class="stcg-help">移动仅修改图库类型，同名分类合并去重；请确认目标类型与原文件格式一致。删除不删除 图床文件。撤销仅在本次页面会话且图库尚未被其他操作修改时可用。</p>
 </div></details>
 <div class="stcg-row"><input id="cg-newname" type="text" placeholder="新分类名称"><button type="button" class="menu_button" id="cg-create">创建分类</button></div>
 <label>分类名称<input id="cg-editname" type="text"></label>
 <button type="button" class="menu_button" id="cg-rename-cat">仅修改分类名称</button>
 <div class="stcg-row"><button type="button" class="menu_button" id="cg-transfer-one">移至全局图库</button><button type="button" class="menu_button" id="cg-copy-one">复制到全局图库</button></div>
 <button type="button" class="menu_button" id="cg-transfer-undo">撤销上次跨图库移动 / 复制</button>
-<p class="stcg-help">复制保留源分类，移动则移除源分类。目标同名同类型分类合并去重；两边独立管理，只复制 Catbox 索引。</p>
+<p class="stcg-help">复制保留源分类，移动则移除源分类。目标同名同类型分类合并去重；两边独立管理，只复制 图片索引。</p>
 <label>别名（用顿号、逗号或换行分隔）<textarea id="cg-aliases" rows="2"></textarea></label>
-<label>图片 ID（每行一条，可粘贴对应类型的 Catbox 链接）<textarea id="cg-ids" rows="6"></textarea></label>
+<label>图片 ID（每行一条，可粘贴对应类型的 Aibo 或 Catbox 链接）<textarea id="cg-ids" rows="6"></textarea></label>
 <div class="stcg-row"><button type="button" class="menu_button" id="cg-save-cat">保存分类</button><button type="button" class="menu_button" id="cg-remove">删除分类</button><button type="button" class="menu_button" id="cg-show-preview">显示前 12 张缩略图</button></div>
 <div id="cg-preview" class="stcg-preview"></div>
-<label>批量追加 ID / Catbox 链接<textarea id="cg-links" rows="3" placeholder="https://files.catbox.moe/abc123.png"></textarea></label><button type="button" class="menu_button" id="cg-add">追加到当前分类</button>
-<hr><b>Catbox 上传（需安装可选服务端插件）</b><p>选择 CG 或朋友圈图片分类后批量上传 PNG；JG/GF 请导入已有 Catbox 链接。默认匿名，每张最大 20 MiB；只上传你主动选择的文件。</p><input id="cg-files" type="file" accept="image/png,.png" multiple><button type="button" class="menu_button" id="cg-upload">上传并归类</button>
+<label>批量追加 ID / Aibo 或 Catbox 链接<textarea id="cg-links" rows="3" placeholder="https://img.aibo.fyi/abc123.png"></textarea></label><button type="button" class="menu_button" id="cg-add">追加到当前分类</button>
+<hr><b>上传（需安装可选服务端插件）</b><label>上传到<select id="cg-provider"><option value="r2">Aibo R2 · img.aibo.fyi</option><option value="catbox">Catbox（匿名）</option></select></label><p>选择 CG 或朋友圈图片分类后批量上传 PNG；JG/GF 请导入已有 Aibo 或 Catbox 链接。R2 须在服务端配置密钥。每张最大 20 MiB；只上传你主动选择的文件。</p><input id="cg-files" type="file" accept="image/png,.png" multiple><button type="button" class="menu_button" id="cg-upload">上传并归类</button>
 <hr><b>备份与迁移</b><div class="stcg-row"><button type="button" class="menu_button" id="cg-export">导出当前图库</button><button type="button" class="menu_button" id="cg-export-all">导出全部图库</button></div>
 <input id="cg-backup" type="file" accept=".json,application/json"><div class="stcg-row"><button type="button" class="menu_button" id="cg-import-backup">合并至所选图库</button><button type="button" class="menu_button" id="cg-import-all">恢复全部图库</button></div>
 <button type="button" class="menu_button" id="cg-copy-prompt">复制分类指令</button>
 <button type="button" class="menu_button" id="cg-repair-chat">处理当前聊天媒体标签 / 迁移旧 ID</button>
 </fieldset><div id="cg-status" role="status" aria-live="polite"></div>
-<p class="stcg-help">保留 CG、图片、JG、GF 四套 Catbox 显示正则。旧世界书图库迁移成功后，停用对应的旧 ID 列表。</p>
+<p class="stcg-help">保留 CG、图片、JG、GF 四套显示正则，建议将图片域名统一改成 img.aibo.fyi。旧世界书图库迁移成功后，停用对应的旧 ID 列表。</p>
 </div></details>`;target.append(panel);
     for(const k of ['enabled','inject','strip','reroll'])bind(k,'change',()=>{settings()[k]=$(k).checked;save();refreshRerollControls();});
     bind('scope','change',()=>{managementScope=$('scope').value==='global'?'global':'local';refreshUI();});
@@ -276,7 +276,7 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
     bind('save-cat','click',()=>{if(uploading)throw new Error('请先等待图片上传结束');const p=ensure(),old=currentCat();if(!old)throw new Error('请先选择分类');const name=normalize($('editname').value);if(!validCategory(name))throw new Error('分类名称无效');if(name!==old.name&&p.categories.some(c=>mediaType(c.type)===currentType()&&c.name===name))throw new Error('同名分类已存在');const parsed=parseLinks($('ids').value,currentType());if(parsed.invalid.length)throw new Error(`无效链接或ID：${parsed.invalid.slice(0,5).join('、')}`);const aliases=$('aliases').value.split(/[、,，\n]+/).map(normalize).filter(Boolean);if(aliases.some(a=>!validCategory(a)))throw new Error('别名无效');p.categories=p.categories.map(c=>c===old?typedCategory(currentType(),{name,ids:parsed.ids,aliases:[...new Set([...aliases,...(name!==old.name?[old.name]:[])].filter(a=>a!==name))]}):c);saveGallery();refreshUI(name);status('分类已保存');});
     bind('remove','click',()=>{if(uploading)throw new Error('请先等待图片上传结束');const c=currentCat(),p=ensure();if(!c)return;if(!confirm(`仅删除本地分类「${c.name}」及其索引？猫箱图片不删除。`))return;p.categories=p.categories.filter(x=>x!==c);saveGallery();refreshUI();});
     bind('add','click',()=>{const c=currentCat();if(!c)throw new Error('请先选择分类');const out=parseLinks($('links').value,currentType());if(out.invalid.length)throw new Error(`存在无效媒体链接/ID：${out.invalid.slice(0,5).join('、')}`);addIds(c.name,out.ids);$('links').value='';status(`已合并 ${out.ids.length} 个 ID`);});
-    bind('show-preview','click',()=>{const p=$('preview');if(p.childElementCount){p.replaceChildren();$('show-preview').textContent='显示前 12 张缩略图';return;}const c=currentCat();if(!c)return;for(const id of c.ids.slice(0,12)){const img=document.createElement('img');img.src=mediaUrl(c.type,id);img.alt=id;img.title=id;img.loading='lazy';img.referrerPolicy='no-referrer';p.append(img);}$('show-preview').textContent='隐藏缩略图';});
+    bind('show-preview','click',()=>{const p=$('preview');if(p.childElementCount){p.replaceChildren();$('show-preview').textContent='显示前 12 张缩略图';return;}const c=currentCat();if(!c)return;for(const id of c.ids.slice(0,12)){const img=document.createElement('img');routeImage(img,mediaUrl(c.type,id));img.alt=id;img.title=id;img.loading='lazy';img.referrerPolicy='no-referrer';p.append(img);}$('show-preview').textContent='隐藏缩略图';});
     bind('export','click',()=>{const p=ensure();download({version:VERSION,name:p.name,categories:p.categories},'st-cg-gallery.json');});
     bind('export-all','click',()=>download({version:VERSION,profiles:settings().profiles},'st-cg-all.json'));
     bind('import-backup','click',async()=>{const f=$('backup').files[0];if(!f)throw new Error('请选择 JSON');const key=managedSelection()?.key,p=ensure();const data=JSON.parse(await f.text());const cleaned=cleanProfile(data);if(settings().profiles[key]!==p)throw new Error('目标图库已改变，请重新导入');p.categories=mergeCategories(p.categories,cleaned.categories);saveGallery(key);refreshUI();status('图库已合并');});
@@ -286,8 +286,8 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
     bind('repair-chat','click',repairChat);
     refreshUI();
 }
-async function uploadFiles(){if(uploading)return;const c=currentCat(),ch=managedSelection(),files=[...$('files').files];if(!c||!ch||!files.length||mediaExt(c.type)!=='png')throw new Error('请选择 PNG 分类和 PNG 文件');if(!confirm(`将 ${files.length} 张图片上传至公开 Catbox 链接，并归入「${c.name}」？`))return;uploading=true;$('upload').disabled=true;refreshBatchControls();const category=c.name,type=mediaType(c.type),key=ch.key;const errors=[];let success=0;
-    try{for(const file of files){if(!/\.png$/i.test(file.name)||file.size>20*1024*1024){errors.push(`${file.name}: 非PNG或超过20MiB`);continue;}try{status(`上传 ${success+errors.length+1}/${files.length}：${file.name}`);const headers={...ctx().getRequestHeaders(),'Content-Type':'application/octet-stream','X-CG-Filename':encodeURIComponent(file.name)};const r=await fetch('/api/plugins/st-cg-upload/upload',{method:'POST',headers,body:file,credentials:'same-origin'});if(!r.ok)throw new Error(r.status===404?'未安装服务端插件':`HTTP ${r.status} ${(await r.text()).slice(0,100)}`);const data=await r.json();const id=parseId(data.url,type);if(!id)throw new Error('上传返回了无效URL');const p=settings().profiles[key];if(!p)throw new Error('目标角色图库已移除；已上传：'+data.url);p.categories=mergeCategories(p.categories,[typedCategory(type,{name:category,ids:[id],aliases:[]})]);save();success++;}catch(e){errors.push(`${file.name}: ${e.message}`);if(String(e.message).includes('未安装服务端插件'))break;}}}finally{uploading=false;$('upload').disabled=mediaExt(currentType())!=='png';if(success)scheduleCardSync(key);refreshUI();status(`成功 ${success}/${files.length}，错误 ${errors.length}\n${errors.join('\n')}`);}
+async function uploadFiles(){if(uploading)return;const c=currentCat(),ch=managedSelection(),files=[...$('files').files];if(!c||!ch||!files.length||mediaExt(c.type)!=='png')throw new Error('请选择 PNG 分类和 PNG 文件');const r2=$('provider').value==='r2';if(!confirm(`将 ${files.length} 张图片上传至公开 ${r2?'img.aibo.fyi':'Catbox'} 链接，并归入「${c.name}」？`))return;uploading=true;$('upload').disabled=true;refreshBatchControls();const category=c.name,type=mediaType(c.type),key=ch.key;const errors=[];let success=0;
+    try{for(const file of files){if(!/\.png$/i.test(file.name)||file.size>20*1024*1024){errors.push(`${file.name}: 非PNG或超过20MiB`);continue;}try{status(`上传 ${success+errors.length+1}/${files.length}：${file.name}`);const headers={...ctx().getRequestHeaders(),'Content-Type':'application/octet-stream','X-CG-Filename':encodeURIComponent(file.name)};const r=await fetch('/api/plugins/st-cg-upload/'+(r2?'r2':'upload'),{method:'POST',headers,body:file,credentials:'same-origin'});if(!r.ok)throw new Error(r.status===404?'未安装服务端插件或需更新服务端':`HTTP ${r.status} ${(await r.text()).slice(0,100)}`);const data=await r.json();const id=parseId(data.url,type);if(!id)throw new Error('上传返回了无效URL');const p=settings().profiles[key];if(!p)throw new Error('目标角色图库已移除；已上传：'+data.url);p.categories=mergeCategories(p.categories,[typedCategory(type,{name:category,ids:[id],aliases:[]})]);save();success++;}catch(e){errors.push(`${file.name}: ${e.message}`);if(String(e.message).includes('未安装服务端插件或需更新服务端'))break;}}}finally{uploading=false;$('upload').disabled=mediaExt(currentType())!=='png';if(success)scheduleCardSync(key);refreshUI();status(`成功 ${success}/${files.length}，错误 ${errors.length}\n${errors.join('\n')}`);}
 }
 // v0.2.1: CG selections belong to per-message/per-swipe metadata, not mes.
 const META_KEY = 'st_cg_manager';
@@ -312,7 +312,7 @@ function metaImages(message) {
 }
 function explicitTag(raw,categories,type='CG'){
     const q=normalize(raw);
-    // A known six-letter category is a category, not a Catbox ID.
+    // A known six-letter category is a category, not a 六位图片 ID.
     if(matchCategory(categories,q,type))return null;
     const suffix=q.match(/^(.*?)([a-zA-Z0-9]{6})$/u);
     if(!suffix)return null;
@@ -475,7 +475,29 @@ function canReroll(){const s=settings();return s.enabled&&s.reroll&&!rerollGener
 function imgUrl(img){
     if(img.closest('picture')||img.getAttribute('srcset'))return null;
     const src=img.getAttribute('src');
-    return /^https:\/\/files\.catbox\.moe\/[a-zA-Z0-9]{6}\.(?:png|jpg|gif)$/.test(src??'')?src:null;
+    return canonicalMediaUrl(src);
+}
+// One fallback per display. Old Catbox regex output and fallback URLs refer
+// to the same logical slot. Do not restart the loop on our own DOM changes.
+const routes=new WeakMap();
+export function routeImage(img,url){
+    if(!url || canonicalMediaUrl(url)!==url)return;
+    const previous=routes.get(img);
+    const legacy=LEGACY_HOST+url.slice(HOST.length);
+    const current=img.getAttribute('src');
+    if(previous?.url===url && (current===url || (previous.failed && current===legacy)))return;
+    if(previous)img.removeEventListener('error',previous.fail);
+    const state={url,failed:false};
+    state.fail=()=>{
+        if(routes.get(img)!==state || img.getAttribute('src')!==url || state.failed)return;
+        state.failed=true;
+        img.referrerPolicy='no-referrer';
+        img.src=legacy;
+    };
+    routes.set(img,state);
+    img.addEventListener('error',state.fail);
+    if(current!==url)img.src=url;
+    else if(img.complete && !img.naturalWidth)state.fail();
 }
 function imageBindings(mes,message){
     const text=mes.querySelector('.mes_text');if(!text||text.querySelector('.edit_textarea,#curEditTextarea'))return [];
@@ -487,9 +509,10 @@ function rerollMessage(mes){
     const c=ctx(),i=Number(mes.getAttribute('mesid')),m=c.chat[i],p=activeProfile(),ch=selected();
     const existing=[...mes.querySelectorAll('.stcg-reroll-button')];
     const keep=new Set();
-    if(canReroll()&&p&&ch&&m&&Number.isInteger(i)&&i>=0){
+    if(p&&ch&&m&&Number.isInteger(i)&&i>=0){
         for(const {img,slot} of imageBindings(mes,m)){
-            if(!alternativePool(slot.entry,p.categories).length)continue;
+            routeImage(img,slot.url);
+            if(!canReroll()||!alternativePool(slot.entry,p.categories).length)continue;
             const anchor=img.closest('a');if(anchor&&anchor.querySelectorAll('img').length!==1)continue;
             const after=anchor??img;
             let btn=after.nextElementSibling;
@@ -511,7 +534,7 @@ function queueReroll(mes){
 }
 function refreshRerollControls(){
     if(typeof document==='undefined')return;
-    const root=document.querySelector('#chat'),enabled=settings().enabled&&settings().reroll;
+    const root=document.querySelector('#chat'),enabled=settings().enabled;
     if(!enabled||!root){rerollObserver?.disconnect();rerollRoot=null;rerollPending.clear();if(rerollFrame){cancelAnimationFrame(rerollFrame);rerollFrame=0;}document.querySelectorAll('#chat .stcg-reroll-button').forEach(b=>b.remove());return;}
     if(root!==rerollRoot){
         rerollObserver?.disconnect();rerollRoot=root;
@@ -540,13 +563,13 @@ async function handleRerollClick(event){
     const oldMeta=m.extra[META_KEY],oldDisplay=m.extra.display_text,swipe=activeSwipe(m);
     rerollBusy.add(m);btn.disabled=true;
     m.extra[META_KEY]=plan.meta;m.extra.display_text=plan.display;syncActiveSwipe(m);
-    record.img.src=plan.newUrl;
+    routeImage(record.img,plan.newUrl);
     try{await c.saveChat();}
     catch(e){
         // Roll back only this exact selection if no other operation replaced it.
         if(activeSwipe(m)===swipe&&m.extra?.[META_KEY]===plan.meta&&m.extra.display_text===plan.display){
             m.extra[META_KEY]=oldMeta;m.extra.display_text=oldDisplay;syncActiveSwipe(m);
-            if(record.img.isConnected&&imgUrl(record.img)===plan.newUrl)record.img.src=plan.oldUrl;
+            if(record.img.isConnected&&imgUrl(record.img)===plan.newUrl)routeImage(record.img,plan.oldUrl);
         }
         console.error('[ST CG Manager] reroll save failed',e);toast('换图保存失败，请重试','error');
     }finally{rerollBusy.delete(m);queueReroll(mes);}
@@ -657,7 +680,7 @@ function init(){
     for(const event of [e.CHARACTER_MESSAGE_RENDERED,e.MESSAGE_UPDATED,e.MESSAGE_SWIPED,e.MORE_MESSAGES_LOADED])if(event)c.eventSource.on(event,()=>refreshRerollControls());
     refreshRerollControls();
     refreshPrompt();restoreManaged({render:false}).catch(e=>console.error('[ST CG Manager] restore failed',e));
-    console.log('[ST CG Manager] v0.4.6 ready');
+    console.log('[ST CG Manager] v0.5.0 ready');
 }
 function boot(){const c=ctx();const e=c.eventTypes??c.event_types;if(e.APP_READY)c.eventSource.on(e.APP_READY,init);else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 if(globalThis.SillyTavern?.getContext)boot();else if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('load',boot,{once:true});

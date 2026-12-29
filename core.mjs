@@ -1,5 +1,12 @@
 export const VERSION = 1;
-export const HOST = 'https://files.catbox.moe/';
+export const HOST = 'https://img.aibo.fyi/';
+export const LEGACY_HOST = 'https://files.catbox.moe/';
+export function canonicalMediaUrl(src) {
+    if(typeof src!=='string') return null;
+    const base=[HOST,LEGACY_HOST].find(h=>src.startsWith(h));
+    const key=base && src.slice(base.length);
+    return key && /^[A-Za-z0-9]{6}\.(png|jpg|gif)$/.test(key) ? HOST+key : null;
+}
 export const CG = /<CG\s+([^<>\r\n]+)>/gi;
 export const MEDIA_TYPES = Object.freeze(['CG','图片','JG','GF']);
 export const MEDIA_TAG = /<(CG|图片|JG|GF)[ \t]*([^<>\r\n]+)>/gi;
@@ -19,11 +26,8 @@ export function parseId(value,type='CG') {
     const ext=mediaExt(type); if(!ext)return null;
     const s = String(value ?? '').trim();
     if (/^https?:\/\//i.test(s)) {
-        try {
-            const u = new URL(s);
-            if (u.protocol !== 'https:' || u.hostname !== 'files.catbox.moe' || u.port || u.username || u.password || u.search || u.hash) return null;
-            return u.pathname.match(new RegExp('^/([a-zA-Z0-9]{6})\\.'+ext+'$','i'))?.[1] ?? null;
-        } catch { return null; }
+        const url=canonicalMediaUrl(s);
+        return url?.endsWith('.'+ext) ? url.slice(HOST.length,HOST.length+6) : null;
     }
     if (ID.test(s)) return s;
     return s.match(new RegExp('^([a-zA-Z0-9]{6})\\.'+ext+'$','i'))?.[1] ?? null;
@@ -64,6 +68,14 @@ export function parseLegacy(text,type='CG') {
     for (const [i,raw] of String(text).split(/\r?\n/).entries()) {
         const line = raw.trim();
         if (!line || /^\[[^\]\r\n]+\]$/.test(line)) continue;
+        // Batch Manager category_links.txt, including category names with spaces.
+        const pair=line.match(/^(.+?)\s+(https?:\/\/\S+)$/i);
+        if(pair && !/[:：]/.test(pair[1])){
+            const id=parseId(pair[2],type),name=normalize(pair[1]);
+            if(id && validCategory(name))append(typedCategory(type,{name,ids:[id],aliases:[]}));
+            else warnings.push(`第 ${i+1} 行：分类或图片地址不符合所选类型`);
+            continue;
+        }
         const at = line.search(/[:：]/);
         if (at < 1) {
             // Flat list: category name immediately followed by a six-character

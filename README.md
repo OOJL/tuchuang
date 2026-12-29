@@ -1,7 +1,14 @@
 # ST CG Manager · 酒馆插图库管理器
 
-版本 0.4.6 / 预览版。剧情 CG、朋友圈照片、静态表情包和动图统一管理，只给模型发送对应分类名称。
+版本 0.5.0。剧情 CG、朋友圈照片、静态表情包和动图统一管理，只给模型发送对应分类名称。
 
+
+## v0.5.0 · Aibo R2
+
+1. 在酒馆更新扩展并强制刷新。沿用角色图库、全局图库、备份、已选 ID 和聊天记录。显示和导入无需任何密钥。
+2. 建议把 CG、图片、JG、GF 显示正则的 HTML 中 `files.catbox.moe` 改成 `img.aibo.fyi`，其余样式和捕获组不变。旧正则渲染的、可与消息元数据精确对应的图片会自动切到 Aibo。独立 iframe 和自定义前端需自行更新正则。
+3. 将批量工具的 `_aibo_exports/category_links.txt` 粘贴到旧图库导入框，按当前类型合并分类。也支持分类名紧跟六位 ID 的 `category_ids.txt`。同一份文件混有多种扩展名时使用带链接的版本，按类型分别导入，其他后缀列入跳过提示。CG 和图片均使用 PNG，请按用途分组。
+4. 缩略图及受管理的聊天插图优先从 Aibo 加载，出错时尝试相同文件名的 Catbox 地址一次。两站同名文件视作同一张图，迁移时请保留旧 ID。无需在正文写入链接。
 
 ## v0.4.6：跨图库复制
 
@@ -132,7 +139,7 @@ https://files.catbox.moe/abc123.png
 ```html
 <div style="width: 96%; max-width: 600px; background: #fff; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); overflow: hidden; margin: 20px auto;">
     <div style="width: calc(100% - 4px); margin: 2px; border: 2px solid rgba(0,0,0,0.15); border-radius: 8px; overflow: hidden;">
-        <img src="https://files.catbox.moe/$1.png" style="width: 100%; display: block;" alt="CG" loading="lazy">
+        <img src="https://img.aibo.fyi/$1.png" style="width: 100%; display: block;" alt="CG" loading="lazy">
     </div>
 </div>
 ```
@@ -149,15 +156,16 @@ https://files.catbox.moe/abc123.png
 - 导出当前图库：便于迁移至另一个角色；导出全部图库：保留原角色头像标识。
 - 导入备份采用合并而非覆盖。若跨实例角色头像文件名不同，先打开目标角色，再用“合并至当前角色”。
 
-## 可选组件：在酒馆内直接上传 Catbox
+## 可选组件：在酒馆内直接上传 R2 或 Catbox
 
 旧图库导入和选图功能不需要服务端插件。要使用“上传并归类”，才需要安装上传器：
 
-1. 将本项目 `server-plugin/index.mjs` 复制为 `SillyTavern/plugins/st-cg-upload/index.mjs`。
+1. 将本项目 `server-plugin/` 内的 index.mjs 和 r2.mjs 一起复制到 `SillyTavern/plugins/st-cg-upload/`。
 2. 在酒馆 `config.yaml` 中设置 `enableServerPlugins: true`，重启酒馆。服务端需支持 Node.js 18+ 的 fetch/FormData/Blob。
-3. 进入管理器，创建或选中分类，选择 PNG 文件，点击“上传并归类”，确认后逐张上传，返回的 ID 自动写入该分类。
+3. 直传 R2 时在酒馆服务进程设置环境变量 `ST_CG_R2_USER`（获准上传的酒馆账号 handle）、`R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`，重启。仅在本人控制的私有酒馆启用，密钥权限限 aibo 桶。未配置时 R2 上传关闭。
+4. 进入管理器，选择目标图床，创建或选中分类，选择 PNG 文件，点击“上传并归类”，确认后逐张上传，返回的 ID 自动写入该分类。
 
-上传器只接受 PNG 文件（单张最多 20 MiB），按 Catbox 官方 API 匿名上传至固定域名，不要求账户密钥。Catbox 的文件地址是公开可访问的；上传前请确认文件允许公开托管。只对用户明确选择和确认的文件发起请求；不会自动上传已有图库。失败时不自动重试，防止重复上传。服务端插件使用 ST 原生路由及登录保护，请勿对公网开放未认证的酒馆实例。
+上传器只接受 PNG 文件（单张最多 20 MiB），R2 自动生成六位随机 ID，冲突自动重试。选择 Catbox 时使用匿名上传。Catbox 的文件地址是公开可访问的；上传前请确认文件允许公开托管。只对用户明确选择和确认的文件发起请求；不会自动上传已有图库。失败时不自动重试，防止重复上传。服务端插件使用 ST 原生路由及登录保护，请勿对公网开放未认证的酒馆实例。
 
 Catbox 本身支持更大的文件，本版本的 20 MiB 限制是为了控制服务端内存占用。
 
@@ -199,7 +207,7 @@ node --check server-plugin/index.mjs
 
 在插件设置中勾选“显示插图旁的随机换图按钮”（默认关闭）。支持 CG、图片、JG、GF。点击图片旁的“↻ 换图”只更新这张图片的已选 ID、消息显示文本和当前 Swipe 的元数据，并调用酒馆保存聊天；正文和其他图片不变。优先避开近期及同条消息的图片；当前 ID 始终排除。只有当前角色对应分类仍有其他候选时显示按钮。
 
-仅处理聊天正文 DOM 中可与元数据精确匹配的 Catbox `img`（包括在主页面渲染的朋友圈）；不覆盖 iframe、整个消息 HTML 或原有正则。无法可靠匹配的重复图片、独立 iframe 内图片以及 `picture`/`srcset` 图片暂不显示按钮。关闭设置即移除按钮，不会恢复已换过的图片。
+仅处理聊天正文 DOM 中可与元数据精确匹配的 Aibo 或 Catbox `img`（包括在主页面渲染的朋友圈）；不覆盖 iframe、整个消息 HTML 或原有正则。无法可靠匹配的重复图片、独立 iframe 内图片以及 `picture`/`srcset` 图片暂不显示按钮。关闭设置即移除按钮，不会恢复已换过的图片。
 
 验证：65 项 Node 单元测试通过；Chromium 模拟酒馆界面测试验证开关、单张 PNG/JPG 换图、保存后的重新显示、当前 Swipe 同步、保存异常回滚及生成期间保护。实际 SillyTavern 和其他前端扩展组合仍需安装后验证。
 
