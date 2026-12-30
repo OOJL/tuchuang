@@ -1,3 +1,4 @@
+import {audioId, audioUrl, audioList, parseMusic, bgmPrompt} from './bgm.mjs';
 export const VERSION = 1;
 export const HOST = 'https://img.aibo.fyi/';
 export const LEGACY_HOST = 'https://files.catbox.moe/';
@@ -8,14 +9,14 @@ export function canonicalMediaUrl(src) {
     return key && /^[A-Za-z0-9]{6}\.(png|jpg|gif)$/.test(key) ? HOST+key : null;
 }
 export const CG = /<CG\s+([^<>\r\n]+)>/gi;
-export const MEDIA_TYPES = Object.freeze(['CG','图片','JG','GF']);
+export const MEDIA_TYPES = Object.freeze(['CG','图片','JG','GF','BGM']);
 export const MEDIA_TAG = /<(CG|图片|JG|GF)[ \t]*([^<>\r\n]+)>/gi;
 export function mediaType(value) { return value == null ? 'CG' : MEDIA_TYPES.includes(String(value).toUpperCase()) ? String(value).toUpperCase() : null; }
-export function mediaExt(type='CG') { return ({CG:'png','图片':'png',JG:'jpg',GF:'gif'})[mediaType(type)] ?? null; }
+export function mediaExt(type='CG') { return ({CG:'png','图片':'png',JG:'jpg',GF:'gif',BGM:'mp3'})[mediaType(type)] ?? null; }
 export function typedCategory(type, fields) { const t=mediaType(type); return t==='CG'?{...fields}:{...fields,type:t}; }
 export function mediaKey(type,name) { return `${mediaType(type)}:${name}`; }
 export function mediaIdKey(type,id) { return mediaType(type)==='CG'?id:mediaKey(type,id); }
-export function mediaUrl(type,id) { const ext=mediaExt(type); return ext && /^[a-zA-Z0-9]{6}$/.test(String(id)) ? HOST+id+'.'+ext : null; }
+export function mediaUrl(type,id) { if(mediaType(type)==='BGM')return audioUrl(id); const ext=mediaExt(type); return ext && /^[a-zA-Z0-9]{6}$/.test(String(id)) ? HOST+id+'.'+ext : null; }
 const ID = /^[a-zA-Z0-9]{6}$/;
 export function normalize(s) { return String(s ?? '').normalize('NFKC').trim().replace(/\s+/g, ' '); }
 export function validCategory(s) {
@@ -23,6 +24,7 @@ export function validCategory(s) {
     return s.length > 0 && s.length <= 100 && !/[<>\r\n{}\x00-\x1f\x7f]/.test(s);
 }
 export function parseId(value,type='CG') {
+    if(mediaType(type)==='BGM')return audioId(value);
     const ext=mediaExt(type); if(!ext)return null;
     const s = String(value ?? '').trim();
     if (/^https?:\/\//i.test(s)) {
@@ -56,6 +58,7 @@ export function mergeCategories(left, right) {
 }
 export function parseLegacy(text,type='CG') {
     type=mediaType(type); if(!type)throw new Error('Unknown media type');
+    if(type==='BGM')return parseMusic(text,normalize,validCategory);
     // Accumulate each classification once, including flat exports with one ID
     // per line. This preserves order without repeatedly copying large ID lists.
     const categories = new Map(), warnings = [];
@@ -108,6 +111,7 @@ export function parseLegacy(text,type='CG') {
     return {categories:mergeCategories([], [...categories.values()]),warnings};
 }
 export function parseLinks(text,type='CG') {
+    if(mediaType(type)==='BGM')return audioList(text);
     const ids=[],invalid=[];
     for (const t of String(text).split(/[\s,，、;；]+/).filter(Boolean)) {
         const id=parseId(t,type); if (id) ids.push(id); else invalid.push(t);
@@ -127,11 +131,13 @@ export function matchCategory(categories, raw,type='CG') {
 export function promptFor(categories) {
     const lines=[];
     for(const type of MEDIA_TYPES){
+        if(type==='BGM')continue;
         const names=categories.filter(c=>mediaType(c.type)===type && c.ids.length).map(c=>c.name);
         if(names.length)lines.push(type+' 可用分类：'+names.join('、'));
     }
-    if(!lines.length)return '';
-    return '媒体规则：仅使用下列对应类型的分类名称，不输出图片ID、URL或文件名。格式为 <CG 分类名称>（剧情）、<图片 分类名称>（朋友圈照片）、<JG 分类名称>（静态表情包）、<GF 分类名称>（动态表情包）。JG、GF及朋友圈照片用于相应的网络交流场景。'+ '\n'+lines.join('\n');
+    const music=bgmPrompt(categories);
+    if(!lines.length)return music;
+    return '媒体规则：仅使用下列对应类型的分类名称，不输出图片ID、URL或文件名。格式为 <CG 分类名称>（剧情）、<图片 分类名称>（朋友圈照片）、<JG 分类名称>（静态表情包）、<GF 分类名称>（动态表情包）。JG、GF及朋友圈照片用于相应的网络交流场景。'+ '\n'+lines.join('\n')+(music?'\n'+music:'');
 }
 export function historyIds(messages, limit=20) {
     const ids=[];
@@ -181,6 +187,7 @@ export function planCategoryBatch(categories, sourceType, names, targetType = nu
     const source = mediaType(sourceType);
     const target = targetType === null ? null : mediaType(targetType);
     if (!source || (targetType !== null && !target)) throw new Error('媒体类型无效');
+    if(target!==null && ((source==='BGM')!==(target==='BGM')))throw new Error('音乐与图片不能互转');
     if (target === source) throw new Error('目标类型不能与原类型相同');
     if (!Array.isArray(categories) || !Array.isArray(names) || !names.length) throw new Error('请至少勾选一个分类');
     if (names.some(name => typeof name !== 'string')) throw new Error('分类名称无效');
