@@ -7,3 +7,8 @@
 .stcg-panel.stcg-music #cg-preview:not(:empty),.stcg-upload-area,.stcg-panel.stcg-music .stcg-only-music{display:flex;flex-direction:column;gap:8px}
 .stcg-panel.stcg-music audio,.stcg-panel.stcg-music input[type=file],.stcg-upload-area input{width:100%;max-width:100%;min-width:0}
 .stcg-panel.stcg-music .stcg-help{margin:3px 0}
+
+.stcg-stickers{display:grid;gap:6px;border-left:3px solid var(--SmartThemeBorderColor,#777);padding:4px 10px}
+.stcg-stickers .menu_button{justify-self:start}
+.stcg-stickers .stcg-help{margin:0}
+#cg-bgm-file{max-width:100%}
