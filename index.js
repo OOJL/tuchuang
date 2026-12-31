@@ -1,5 +1,5 @@
 import {bgmPrompt, replaceMusic} from './bgm.mjs';
-import {VERSION, HOST, LEGACY_HOST, canonicalMediaUrl, normalize, validCategory, mergeCategories, parseLegacy, parseLinks, promptFor, matchCategory, stripCG, cleanProfile, parseId, MEDIA_TYPES, MEDIA_TAG, mediaType, mediaExt, mediaKey, mediaIdKey, mediaUrl, typedCategory, planCategoryBatch, GLOBAL_GALLERY_KEY, effectiveCategories, planGalleryTransfer, renameGalleryCategory} from './core.mjs';
+import {VERSION, HOST, LEGACY_HOST, canonicalMediaUrl, isSticker, stickerRegexPlan, replaceStickerIds, normalize, validCategory, mergeCategories, parseLegacy, parseLinks, promptFor, matchCategory, stripCG, cleanProfile, parseId, MEDIA_TYPES, MEDIA_TAG, mediaType, mediaExt, mediaKey, mediaIdKey, mediaUrl, typedCategory, planCategoryBatch, GLOBAL_GALLERY_KEY, effectiveCategories, planGalleryTransfer, renameGalleryCategory} from './core.mjs';
 import { readGallery, gallerySignature, hydrateGallery, persistGallery } from './card-gallery.mjs';
 const KEY='st_cg_manager_v1';
 const ctx=()=>globalThis.SillyTavern.getContext();
@@ -10,7 +10,7 @@ let batchScope=null,transferUndo=null;
 const GLOBAL=GLOBAL_GALLERY_KEY;
 let managementScope='local';
 const selected=()=>{const c=ctx(); if(c.groupId) return null; const ch=c.characters?.[c.characterId];return ch?.avatar&&ch.avatar!=='none'?{key:`avatar:${ch.avatar}`,name:ch.name||c.name2}:null;};
-function settings(){const s=ctx().extensionSettings; if(!s[KEY]||typeof s[KEY]!=='object')s[KEY]={};const v=s[KEY]; v.enabled??=true;v.inject??=true;v.strip??=true;v.recent??=20;v.reroll??=false;v.useGlobal??=true;v.profiles??={};return v;}
+function settings(){const s=ctx().extensionSettings; if(!s[KEY]||typeof s[KEY]!=='object')s[KEY]={};const v=s[KEY]; v.enabled??=true;v.inject??=true;v.strip??=true;v.recent??=20;v.reroll??=false;v.stickerFallback??=false;v.useGlobal??=true;v.profiles??={};return v;}
 const cardJobs=new Map(),cardTimers=new Map(),cardErrors=new Map();
 function profile(create=false){
     const ch=selected();if(!ch)return null;const p=settings().profiles;
@@ -113,29 +113,41 @@ function showMusicPreview(c){
 }
 let importScope='';
 function refreshMediaPanel(){
-    const music=isMusic();
+    const music=isMusic(),sticker=isSticker(currentType()),sample=mediaUrl(currentType(),'abc123');
+    $('sticker-fallback').checked=settings().stickerFallback;
+    $('sticker-help').hidden=!sticker;
+    $('replace-sticker-row').style.display=sticker?'':'none';
+    $('upload-area').style.display=sticker?'none':'';
     const scope=JSON.stringify([managedSelection()?.key,currentType()]);
     if(scope!==importScope){
         $('legacy').value='';$('links').value='';$('bgm-file').value='';
-        $('replace-music').checked=false;importScope=scope;
+        $('replace-music').checked=$('replace-stickers').checked=false;importScope=scope;
     }
     panel.classList.toggle('stcg-music',music);
     $('legacy').placeholder=music?'平时: abc123.mp3 def456.mp3\n夜晚 https://img.aibo.fyi/abc123.mp3':$('legacy').dataset.example;
     $('legacy-help').textContent=music?'每行填写「分类名 文件名或直链」。支持 Catbox 六位 ID、MP3 文件名、Aibo 或 Catbox 直链、旧 random 宏。可先载入 TXT，再确认导入。':$('legacy-help').dataset.example;
     $('ids-label').textContent=music?'曲目（每行一首，编辑后点保存分类）':'图片 ID（每行一条，可粘贴对应类型的 Aibo 或 Catbox 链接）';
     $('links-label').textContent=music?'追加 MP3 文件名、六位 ID 或直链':'批量追加 ID / Aibo 或 Catbox 链接';
-    $('links').placeholder=music?'abc123.mp3':'https://img.aibo.fyi/abc123.png';
-    $('import-legacy').textContent=music&&$('replace-music').checked?'替换同名曲目列表':'解析并合并';
+    $('links').placeholder=music?'abc123.mp3':sample;
+    if(sticker){
+        $('legacy').placeholder='开心 '+sample+'\n委屈 '+mediaUrl(currentType(),'def456');
+        $('legacy-help').textContent='每行填写「分类名 链接」，支持 Aibo 的 .'+mediaExt(currentType())+' 直链、六位 ID 和旧 Catbox 链接。只追加到现有分类时，可在下方直接粘贴链接。';
+        $('ids-label').textContent='表情包 ID 或 Aibo 直链（每行一条）';
+        $('links-label').textContent='批量追加 Aibo 表情包链接或六位 ID';
+    }
+    $('import-legacy').textContent=music&&$('replace-music').checked?'替换同名曲目列表':sticker&&$('replace-stickers').checked?'替换同名表情包列表':'解析并合并';
     $('copy-prompt').textContent=music?'复制 BGM 分类指令':'复制分类指令';
 }
 function importCategories(){
     const type=currentType(),out=parseLegacy($('legacy').value,type);
     if(!out.categories.length)throw new Error(out.warnings.slice(0,10).join('\n')||'没有发现有效分类');
-    const replace=isMusic()&&$('replace-music').checked;
+    const replace=(isMusic()&&$('replace-music').checked)||(isSticker(type)&&$('replace-stickers').checked);
     if(replace&&out.warnings.length)throw new Error('列表有错误，未替换。\n'+out.warnings.slice(0,10).join('\n'));
-    if(replace&&!confirm('替换列表中 '+out.categories.length+' 个 BGM 分类的曲目？其他分类和别名保留。'))return;
+    if(replace&&!confirm('替换列表中 '+out.categories.length+' 个 '+type+' 分类的'+(isMusic()?'曲目':'表情包 ID')+'？其他分类和别名保留。'))return;
     const p=ensure();
-    p.categories=replace?replaceMusic(p.categories,out.categories):mergeCategories(p.categories,out.categories);
+    p.categories=!replace?mergeCategories(p.categories,out.categories)
+        :isMusic()?replaceMusic(p.categories,out.categories):replaceStickerIds(p.categories,out.categories,type);
+    $('replace-stickers').checked=false;
     $('replace-music').checked=false;
     saveGallery();refreshUI(out.categories[0].name);
     const count=out.categories.reduce((n,c)=>n+c.ids.length,0);
@@ -266,13 +278,46 @@ function renameSelected(){
     p.categories=renameGalleryCategory(p.categories,currentType(),old.name,name);
     saveGallery();refreshUI(name);status('分类已改名，旧名称保留为别名');
 }
+async function migrateStickerRules(){
+    const c=ctx(),button=$('migrate-stickers'),notice=$('sticker-status');
+    const character=selected()?c.characters[c.characterId]:null;
+    const original=c.extensionSettings.regex;
+    const global=stickerRegexPlan(original);
+    const snapshot=JSON.stringify(original);
+    const local=stickerRegexPlan(character?.data?.extensions?.regex_scripts);
+    const total=global.names.length+local.names.length;
+    if(!total){notice.textContent='未找到需要切换的 GF / JG 旧显示正则。';return;}
+    const details=[...global.names.map(n=>'全局 · '+n),...local.names.map(n=>character.name+' · '+n)];
+    if(!confirm('将以下显示正则中的表情包地址改为 img.aibo.fyi？保留样式和原 ID。全局规则会影响所有角色。\n\n'+details.join('\n')))return;
+    button.disabled=true;
+    try{
+        if(local.names.length){
+            if(typeof c.writeExtensionFieldBulk!=='function')throw new Error('当前酒馆不支持写入角色正则，请更新酒馆。');
+            const result=await c.writeExtensionFieldBulk([character.avatar],'regex_scripts',local.updated);
+            if(!result?.updated?.includes(character.avatar))throw new Error('角色正则保存失败，全局规则未修改。');
+        }
+        if(global.names.length){
+            if(JSON.stringify(c.extensionSettings.regex)!==snapshot)throw new Error('全局正则已变化，请重新检查。');
+            c.extensionSettings.regex=global.updated;
+            c.saveSettingsDebounced();
+        }
+        notice.textContent='已切换 '+total+' 条表情包正则。重新打开聊天后生效。';
+        toast(notice.textContent,'success');
+    }finally{button.disabled=false;}
+}
 function createPanel(){if(panel)return;const target=document.querySelector('#extensions_settings2')??document.querySelector('#extensions_settings');if(!target){console.error('[ST CG Manager] settings container not found');return;}panel=document.createElement('div');panel.className='stcg-panel inline-drawer';panel.innerHTML=`
-<details><summary><b>ST CG Manager · 插图库管理器 v0.6.0 · BGM</b></summary>
+<details><summary><b>ST CG Manager · 插图库管理器 v0.6.1 · Aibo</b></summary>
 <div class="stcg-body">
 <div class="stcg-head"><strong id="cg-character"></strong><span id="cg-count"></span></div>
 <div class="stcg-row"><label><input type="checkbox" id="cg-enabled">启用</label><label><input type="checkbox" id="cg-inject">自动注入分类</label><label><input type="checkbox" id="cg-strip">隐藏历史媒体标签</label></div>
 <label><input type="checkbox" id="cg-reroll">显示插图旁的随机换图按钮</label>
 <p class="stcg-help">开启后可对已有图片进行同分类换图（保留正文、其他插图和原有点击放大功能）。只有存在其他候选图片时才显示按钮。</p>
+<div class="stcg-stickers">
+<b>GF / JG 表情包 · img.aibo.fyi</b>
+<label><input type="checkbox" id="cg-sticker-fallback">Aibo 加载失败时尝试同名 Catbox 文件</label>
+<button type="button" class="menu_button" id="cg-migrate-stickers">将旧表情包正则切换到 Aibo</button>
+<p class="stcg-help" id="cg-sticker-status" role="status">检查全局和当前角色的 GF、JG 显示正则，确认后只替换图床地址。</p>
+</div>
 <label>最近排重数量 <input type="number" id="cg-recent" min="0" max="200" step="1"></label>
 <label>图库范围<select id="cg-scope"><option value="local">当前角色专属图库（局部）</option><option value="global">全局图库</option></select></label>
 <label><input type="checkbox" id="cg-use-global">所有单角色聊天同时使用全局图库</label>
@@ -283,8 +328,9 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <p>选择媒体类型后导入对应列表；不同类型的同名分类相互独立。</p>
 <label>批量导入分类列表<textarea id="cg-legacy" rows="5" placeholder="立绘abc123&#10;立绘def456&#10;微笑:{{random::微笑ghi789}}"></textarea></label>
 <p id="cg-legacy-help" class="stcg-help">支持批量工具 category_links.txt（分类名 空格 直链）、每行一条“分类名称+六位ID”、旧 random 宏和带冒号的分类列表。同名分类自动合并去重。</p>
-<div class="stcg-only-music">
 <label>从 TXT 载入列表<input type="file" id="cg-bgm-file" accept=".txt,text/plain"></label>
+<label id="cg-replace-sticker-row"><input type="checkbox" id="cg-replace-stickers">替换同名表情包分类的旧 ID（默认追加去重）</label>
+<div class="stcg-only-music">
 <label><input id="cg-replace-music" type="checkbox">替换同名分类的曲目（默认追加去重）</label>
 <p class="stcg-help">在状态栏中使用 &lt;BGM&gt;分类名&lt;/BGM&gt;，播放器按分类选曲。音乐只保存索引。</p>
 </div>
@@ -314,7 +360,8 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 <div class="stcg-row"><button type="button" class="menu_button" id="cg-save-cat">保存分类</button><button type="button" class="menu_button" id="cg-remove">删除分类</button><button type="button" class="menu_button" id="cg-show-preview">显示前 12 张缩略图</button></div>
 <div id="cg-preview" class="stcg-preview"></div>
 <label><span id="cg-links-label"></span><textarea id="cg-links" rows="3" placeholder="https://img.aibo.fyi/abc123.png"></textarea></label><button type="button" class="menu_button" id="cg-add">追加到当前分类</button>
-<div class="stcg-only-images stcg-upload-area"><hr><b>上传（需安装可选服务端插件）</b><label>上传到<select id="cg-provider"><option value="r2">Aibo R2 · img.aibo.fyi</option><option value="catbox">Catbox（匿名）</option></select></label><p>选择 CG 或朋友圈图片分类后批量上传 PNG；JG/GF 请导入已有 Aibo 或 Catbox 链接。R2 须在服务端配置密钥。每张最大 20 MiB；只上传你主动选择的文件。</p><input id="cg-files" type="file" accept="image/png,.png" multiple><button type="button" class="menu_button" id="cg-upload">上传并归类</button></div>
+<p class="stcg-help" id="cg-sticker-help">表情包用 Aibo 批量上传工具上传后，导入 category_links.txt 即可。</p>
+<div id="cg-upload-area" class="stcg-only-images stcg-upload-area"><hr><b>上传（需安装可选服务端插件）</b><label>上传到<select id="cg-provider"><option value="r2">Aibo R2 · img.aibo.fyi</option><option value="catbox">Catbox（匿名）</option></select></label><p>选择 CG 或朋友圈图片分类后批量上传 PNG；JG/GF 请导入已有 Aibo 或 Catbox 链接。R2 须在服务端配置密钥。每张最大 20 MiB；只上传你主动选择的文件。</p><input id="cg-files" type="file" accept="image/png,.png" multiple><button type="button" class="menu_button" id="cg-upload">上传并归类</button></div>
 <hr><b>备份与迁移</b><div class="stcg-row"><button type="button" class="menu_button" id="cg-export">导出当前图库</button><button type="button" class="menu_button" id="cg-export-all">导出全部图库</button></div>
 <input id="cg-backup" type="file" accept=".json,application/json"><div class="stcg-row"><button type="button" class="menu_button" id="cg-import-backup">合并至所选图库</button><button type="button" class="menu_button" id="cg-import-all">恢复全部图库</button></div>
 <button type="button" class="menu_button" id="cg-copy-prompt">复制分类指令</button>
@@ -324,10 +371,16 @@ function createPanel(){if(panel)return;const target=document.querySelector('#ext
 </div></details>`;target.append(panel);
     $('legacy').dataset.example=$('legacy').placeholder;
     $('legacy-help').dataset.example=$('legacy-help').textContent;
+    bind('migrate-stickers','click',migrateStickerRules);
+    bind('sticker-fallback','change',()=>{
+        settings().stickerFallback=$('sticker-fallback').checked;
+        ctx().saveSettingsDebounced();clearPreview();refreshRerollControls();
+    });
     bind('replace-music','change',refreshMediaPanel);
+    bind('replace-stickers','change',refreshMediaPanel);
     bind('bgm-file','change',async()=>{
         const f=$('bgm-file').files[0],scope=importScope;
-        if(!f||!isMusic())return;
+        if(!f)return;
         const text=await f.text();
         if(scope!==importScope||f!==$('bgm-file').files[0])return;
         $('legacy').value=text;$('bgm-file').value='';
@@ -397,6 +450,14 @@ function explicitTag(raw,categories,type='CG'){
     const q=normalize(raw);
     // A known six-letter category is a category, not a 六位图片 ID.
     if(matchCategory(categories,q,type))return null;
+    if(isSticker(type)){
+        const link=q.match(/^(?:(.+?)\s+)?(https:\/\/\S+|[a-zA-Z0-9]{6}\.(?:gif|jpg))$/i);
+        if(link){
+            const id=parseId(link[2],type);
+            const category=link[1]??(type==='JG'?'表情包':'动图');
+            return id&&validCategory(category)?{category,id}:null;
+        }
+    }
     const suffix=q.match(/^(.*?)([a-zA-Z0-9]{6})$/u);
     if(!suffix)return null;
     const prefix=normalize(suffix[1]),id=parseId(suffix[2],type);
@@ -565,20 +626,28 @@ function imgUrl(img){
 const routes=new WeakMap();
 export function routeImage(img,url){
     if(!url || canonicalMediaUrl(url)!==url)return;
+    const fallback=url.endsWith('.png') || Boolean(globalThis.SillyTavern?.getContext && settings().stickerFallback);
     const previous=routes.get(img);
     const legacy=LEGACY_HOST+url.slice(HOST.length);
     const current=img.getAttribute('src');
-    if(previous?.url===url && (current===url || (previous.failed && current===legacy)))return;
+    if(previous?.url===url && previous.fallback===fallback && (current===url || (fallback && previous.failed && current===legacy)))return;
     if(previous)img.removeEventListener('error',previous.fail);
-    const state={url,failed:false};
+    const parentLink=img.closest?.('a');
+    const anchor=parentLink?.querySelectorAll('img').length===1?parentLink:null;
+    const state={url,failed:false,fallback};
     state.fail=()=>{
-        if(routes.get(img)!==state || img.getAttribute('src')!==url || state.failed)return;
+        if(!fallback || routes.get(img)!==state || img.getAttribute('src')!==url || state.failed)return;
         state.failed=true;
         img.referrerPolicy='no-referrer';
+        if(anchor?.getAttribute('href')===url)anchor.setAttribute('href',legacy);
         img.src=legacy;
     };
     routes.set(img,state);
-    img.addEventListener('error',state.fail);
+    if(anchor){
+        const target=canonicalMediaUrl(anchor.getAttribute('href'));
+        if(target && (target===url || target===previous?.url))anchor.setAttribute('href',url);
+    }
+    if(fallback)img.addEventListener('error',state.fail);
     if(current!==url)img.src=url;
     else if(img.complete && !img.naturalWidth)state.fail();
 }
@@ -763,7 +832,7 @@ function init(){
     for(const event of [e.CHARACTER_MESSAGE_RENDERED,e.MESSAGE_UPDATED,e.MESSAGE_SWIPED,e.MORE_MESSAGES_LOADED])if(event)c.eventSource.on(event,()=>refreshRerollControls());
     refreshRerollControls();
     refreshPrompt();restoreManaged({render:false}).catch(e=>console.error('[ST CG Manager] restore failed',e));
-    console.log('[ST CG Manager] v0.6.0 ready');
+    console.log('[ST CG Manager] v0.6.1 ready');
 }
 function boot(){const c=ctx();const e=c.eventTypes??c.event_types;if(e.APP_READY)c.eventSource.on(e.APP_READY,init);else if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 if(globalThis.SillyTavern?.getContext)boot();else if(typeof globalThis.addEventListener==='function')globalThis.addEventListener('load',boot,{once:true});

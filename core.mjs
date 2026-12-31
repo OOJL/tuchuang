@@ -13,6 +13,37 @@ export const MEDIA_TYPES = Object.freeze(['CG','图片','JG','GF','BGM']);
 export const MEDIA_TAG = /<(CG|图片|JG|GF)[ \t]*([^<>\r\n]+)>/gi;
 export function mediaType(value) { return value == null ? 'CG' : MEDIA_TYPES.includes(String(value).toUpperCase()) ? String(value).toUpperCase() : null; }
 export function mediaExt(type='CG') { return ({CG:'png','图片':'png',JG:'jpg',GF:'gif',BGM:'mp3'})[mediaType(type)] ?? null; }
+export function isSticker(type) { return ['JG','GF'].includes(mediaType(type)); }
+// Re-uploaded stickers can get new IDs. Replace only explicitly imported pools.
+export function replaceStickerIds(categories,incoming,type) {
+    if(!isSticker(type) || !incoming.length || incoming.some(c=>c.type!==type || !c.ids.length))
+        throw new Error('请选择相同类型的表情包列表');
+    const changes=new Map(incoming.map(c=>[c.name,c]));
+    const result=categories.map(c=>{
+        if(c.type!==type || !changes.has(c.name))return c;
+        const next=changes.get(c.name);
+        changes.delete(c.name);
+        return {...c,ids:[...next.ids],aliases:[...new Set([...c.aliases,...next.aliases])]};
+    });
+    return result.concat([...changes.values()]);
+}
+// Only rewrite the captured image URL of a dedicated GF/JG display rule.
+// Never evaluate user regexes or replace arbitrary links inside the template.
+export function stickerRegexPlan(scripts) {
+    const names=[];
+    const updated=(Array.isArray(scripts)?scripts:[]).map(rule=>{
+        if(!rule?.markdownOnly || rule.promptOnly || typeof rule.replaceString!=='string')return rule;
+        const type=String(rule.findRegex).match(/^\/?\^?<(GF|JG)(?=[\s\[\\(>])/i)?.[1];
+        if(!type)return rule;
+        const replaceString=rule.replaceString.replace(
+            /(\b(?:src|href)\s*=\s*["'])https:\/\/files\.catbox\.moe\/(\$\d+\.(gif|jpg))(?=["'])/gi,
+            (all,attr,key,ext)=>ext===mediaExt(type)?attr+HOST+key:all);
+        if(replaceString===rule.replaceString)return rule;
+        names.push(rule.scriptName||type);
+        return {...rule,replaceString};
+    });
+    return {updated,names};
+}
 export function typedCategory(type, fields) { const t=mediaType(type); return t==='CG'?{...fields}:{...fields,type:t}; }
 export function mediaKey(type,name) { return `${mediaType(type)}:${name}`; }
 export function mediaIdKey(type,id) { return mediaType(type)==='CG'?id:mediaKey(type,id); }
@@ -72,11 +103,11 @@ export function parseLegacy(text,type='CG') {
         const line = raw.trim();
         if (!line || /^\[[^\]\r\n]+\]$/.test(line)) continue;
         // Batch Manager category_links.txt, including category names with spaces.
-        const pair=line.match(/^(.+?)\s+(https?:\/\/\S+)$/i);
-        if(pair && !/[:：]/.test(pair[1])){
-            const id=parseId(pair[2],type),name=normalize(pair[1]);
-            if(id && validCategory(name))append(typedCategory(type,{name,ids:[id],aliases:[]}));
-            else warnings.push(`第 ${i+1} 行：分类或图片地址不符合所选类型`);
+        const pair=line.match(/^([^:：]+?)(https?:\/\/.+)$/i);
+        if(pair){
+            const {ids,invalid}=parseLinks(pair[2],type),name=normalize(pair[1]);
+            if(ids.length && validCategory(name))append(typedCategory(type,{name,ids,aliases:[]}));
+            if(invalid.length || !ids.length || !validCategory(name))warnings.push('第 ' + (i+1) + ' 行：已跳过无效分类或不符合所选类型的图片地址');
             continue;
         }
         const at = line.search(/[:：]/);
